@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>HU GTO Тренер</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div id="modeSel" class="seg mode">
+        <button data-mode="play">🃏 Играть раздачу</button>
+        <button data-mode="spot">🎯 Отдельные споты</button>
+      </div>
+      <div class="row">
+        <div id="stackSel" class="seg">
+          <button data-stack="100">100bb</button>
+          <button data-stack="40">40bb</button>
+          <button data-stack="20">20bb</button>
+        </div>
+        <button id="statsBtn" class="icon" title="Статистика">📊</button>
+      </div>
+      <div class="row">
+        <select id="spotSel"></select>
+        <button id="oppBtn" class="toggle">👁 Диапазон соперника</button>
+      </div>
+      <div class="row small">
+        <button id="myBtn" class="toggle">🙋 Мой диапазон</button>
+        <button id="weakBtn" class="toggle">🎯 Тренировать ошибки</button>
+        <span id="session"></span>
+      </div>
+    </header>
+
+    <div id="spotTitle" class="spot-title"></div>
+
+    <div class="table">
+      <div id="oppSeat" class="seat opp"></div>
+      <div id="oppBet" class="bet-zone opp"></div>
+      <div id="board" class="board"></div>
+      <div id="pot" class="pot"></div>
+      <div id="dealer" class="dealer">D</div>
+      <div id="heroBet" class="bet-zone hero"></div>
+      <div id="heroSeat" class="seat hero"></div>
+    </div>
+
+    <div id="actions" class="actions"></div>
+
+    <div id="feedback" class="panel" hidden></div>
+    <div id="myRange" class="panel" hidden></div>
+    <div id="oppRange" class="panel" hidden></div>
+  </div>
+
+  <div id="statsScreen" class="stats" hidden>
+    <div class="stats-head">
+      <button id="closeStats" class="icon">←</button>
+      <h2>Статистика</h2>
+    </div>
+    <div id="statsBody"></div>
+    <button id="resetStats" class="reset">Сбросить статистику</button>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="ranges.js"></script>
+  <script src="postflop.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
