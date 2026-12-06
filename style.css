@@ -214,3 +214,9 @@ select {
 .fp-bar { height: 6px; border-radius: 3px; background: #0d2b1f; border: 1px solid #1f4a36; overflow: hidden; }
 .fp-bar div { height: 100%; background: #c9a43a; transition: width .4s; }
 .fp-hint { color: #6f927f; }
+
+/* В диапазоне соперника твою руку не отмечаем */
+#oppRange .cell.hl { outline: none; box-shadow: none; z-index: auto; }
+#oppRange .marks span:has(.m-hl) { display: none; }
+.freq-line { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 13px; color: #e8f1ec; }
+.freq-line i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }

@@ -698,7 +698,7 @@ const DIM = { bg: "#2a3a33", dim: true };
 
 const PANELS = {
   opp: { box: "#oppRange", flag: "showOpp", head: "Диапазон соперника", mine: false, step: 0, len: 0, timer: null },
-  me:  { box: "#myRange",  flag: "showMe",  head: "Твой диапазон",      mine: true,  step: 0, len: 0, timer: null },
+  me:  { box: "#myRange",  flag: "showMe",  head: "Подсказка",          mine: true,  step: 0, len: 0, timer: null },
 };
 const panelPos = (pn) => (pn.mine ? state.cur.heroPos : other(state.cur.heroPos));
 
@@ -717,10 +717,38 @@ function panelSteps(pn) {
   return steps;
 }
 
+// «Мой диапазон» — подсказка к текущему решению: как солвер играет каждую руку здесь, твоя рука отмечена
+function renderHint(box) {
+  const cur = state.cur, P = cur.post;
+  const pos = cur.heroPos;
+  let html = '<div class="box-title">Подсказка: как играть здесь</div>';
+  if (cur.phase !== "hero" || cur.answered !== null) {
+    box.innerHTML = html + '<div class="step-title">Подсказка появится, когда будет твой ход</div>';
+    return;
+  }
+  if (P) {
+    const node = P.node;
+    const f = node.a.map((_, i) => node.s[i][node.heroIdx] / node.scale);
+    html += `<div class="step-title">${STREET_NAME[P.street]}: ты (${pos}) — все руки твоего диапазона</div>` +
+      postGridHTML(node, P) +
+      `<div class="freq-line">Твоя рука ${cur.hand}: ` + node.a.map((a, i) =>
+        `<span><i style="background:${postColor(a, node.a)}"></i>${postLabel(a, P)} ${Math.round(f[i] * 100)}%</span>`).join("") + "</div>";
+  } else {
+    const steps = buildSteps(cur.stack, pos, cur.path);
+    const range = steps[steps.length - 1].range;
+    const set = new Set(range), sp = cur.spot;
+    html += `<div class="step-title">${sp.title}: ты (${pos}) — все руки твоего диапазона</div>` +
+      gridHTML((h) => set.has(h) ? { bg: ACTIONS[sp.strat[h]].color } : DIM) +
+      legendHTML(sp.actions.map((a) => a[0]), sp.strat, range.length < 169 ? set : null);
+  }
+  box.innerHTML = html;
+}
+
 function renderRangePanel(pn) {
   const box = $(pn.box);
   if (!state[pn.flag] || !state.cur) { box.hidden = true; return; }
   box.hidden = false;
+  if (pn.mine) return renderHint(box);
   const pos = panelPos(pn);
   const who = pn.mine ? `ты (${pos})` : pos;
   const steps = panelSteps(pn);
