@@ -25,6 +25,7 @@ if [ ! -d .git ]; then
   git config user.name "qwezxcasdfqq"
   git config user.email "365283405+qwezxcasdfqq@users.noreply.github.com"
 fi
+git config http.postBuffer 524288000
 git add -A
 git commit -q -m "$MSG" || echo "Изменений нет"
 if ! git remote | grep -q origin; then

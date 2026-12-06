@@ -592,6 +592,16 @@ function render() {
 
   const s = state.session;
   $("#session").textContent = s.t ? `Решений: ${s.c}/${s.t} (${Math.round(s.c / s.t * 100)}%)` : "Решений: 0/0";
+  renderFlopProgress();
+}
+
+function renderFlopProgress() {
+  const box = $("#flopProg");
+  const p = state.stack === 100 && flopProgress();
+  box.hidden = !p;
+  if (!p) return;
+  box.innerHTML = `<div class="fp-text">Новых флопов осталось: <b>${p.total - p.seen}</b> из ${p.total}</div>` +
+    `<div class="fp-bar"><div style="width:${(p.seen / p.total * 100).toFixed(1)}%"></div></div>`;
 }
 
 function renderFeedback() {

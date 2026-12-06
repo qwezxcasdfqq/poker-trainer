@@ -205,3 +205,11 @@ select {
 .marks i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .marks .m-hl { border: 2px solid #fff; box-shadow: 0 0 4px #fff; }
 .marks .m-bot { border: 2px dashed #f5c542; }
+
+/* ---------- Прогресс по новым флопам ---------- */
+.flop-prog { margin-top: 6px; }
+.flop-prog[hidden] { display: none; }
+.fp-text { font-size: 12px; color: #9fc2ae; margin-bottom: 4px; }
+.fp-text b { color: #c9a43a; }
+.fp-bar { height: 6px; border-radius: 3px; background: #0d2b1f; border: 1px solid #1f4a36; overflow: hidden; }
+.fp-bar div { height: 100%; background: #c9a43a; transition: width .4s; }

@@ -3,7 +3,7 @@
 // ============================================================
 // Игрок 0 в солвере — OOP (это BB), игрок 1 — IP (это SB/баттон).
 
-const POST = { index: null, cache: {}, worker: null, reqId: 0, pending: {} };
+const POST = { index: null, cache: {}, worker: null, reqId: 0, pending: {}, seen: { srp: new Set(), "3bp": new Set() } };
 const RANK_UP = "23456789TJQKA", SUIT_UP = "cdhs";
 const STREET_NAME = { flop: "Флоп", turn: "Тёрн", river: "Ривер" };
 const HAND_NAME = ["Старшая карта", "Пара", "Две пары", "Сет/трипс", "Стрит", "Флеш", "Фулл-хаус", "Каре", "Стрит-флеш"];
@@ -31,6 +31,28 @@ async function postInit() {
     const r = await fetch("library/index.json", { cache: "no-cache" });
     if (r.ok) POST.index = await r.json();
   } catch {}
+  // уже встречавшиеся флопы (чтобы сначала раздавать новые и показывать прогресс)
+  await Promise.all(Object.keys(POST.seen).map(async (kind) => {
+    const v = await Store.get("seen_" + kind);
+    if (v) POST.seen[kind] = new Set(v.split(","));
+  }));
+}
+function markSeen(kind, flop) {
+  const seen = POST.seen[kind];
+  if (seen.has(flop)) return;
+  seen.add(flop);
+  Store.set("seen_" + kind, [...seen].join(","));
+}
+// Прогресс по новым флопам: { seen, total } по обоим типам банка (только флопы, что есть в библиотеке)
+function flopProgress() {
+  if (!POST.index) return null;
+  let seen = 0, total = 0;
+  for (const kind of Object.keys(POST.seen)) {
+    const list = POST.index[kind] || [];
+    total += list.length;
+    seen += list.filter((f) => POST.seen[kind].has(f)).length;
+  }
+  return total ? { seen, total } : null;
 }
 const postAvailable = (kind) => !!(POST.index && POST.index[kind] && POST.index[kind].length);
 
@@ -148,7 +170,10 @@ async function startPostflop(kind) {
   if (seed) ({ flop, perm } = seed);
   for (let t = 0; t < 300; t++) {
     if (!seed || t > 0) {
-      const list = POST.index[kind];
+      const all = POST.index[kind];
+      let fresh = all.filter((f) => !POST.seen[kind].has(f));
+      if (!fresh.length) { POST.seen[kind].clear(); Store.remove("seen_" + kind); fresh = all; } // всё увидели — новый круг
+      const list = t < 100 ? fresh : all;
       flop = list[Math.floor(Math.random() * list.length)];
       const sh = SUIT_UP.split("").sort(() => Math.random() - 0.5);
       perm = { c: sh[0], d: sh[1], h: sh[2], s: sh[3] };
@@ -161,6 +186,7 @@ async function startPostflop(kind) {
   let lib;
   try { lib = await loadLib(flop, kind); } catch { return false; }
   if (state.cur !== cur) return true;
+  markSeen(kind, flop);
 
   const mapCombo = (h) => strCards(h).map(([r, s]) => r + perm[s]).join("");
   const hands = lib.hands.map((list) => list.map(mapCombo));
