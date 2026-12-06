@@ -600,7 +600,7 @@ function renderFlopProgress() {
   const p = state.stack === 100 && flopProgress();
   box.hidden = !p;
   if (!p) return;
-  box.innerHTML = `<div class="fp-text">Новых флопов осталось: <b>${p.total - p.seen}</b> из ${p.total}</div>` +
+  box.innerHTML = `<div class="fp-text">Новых флопов осталось: <b>${p.total - p.seen}</b> из ${p.total} <span class="fp-hint">· уменьшается, когда раздача доходит до флопа</span></div>` +
     `<div class="fp-bar"><div style="width:${(p.seen / p.total * 100).toFixed(1)}%"></div></div>`;
 }
 
