@@ -220,3 +220,24 @@ select {
 #oppRange .marks span:has(.m-hl) { display: none; }
 .freq-line { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 13px; color: #e8f1ec; }
 .freq-line i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+/* ---------- ИИ-тренер ---------- */
+.coach-btn { width: 100%; margin: -4px 0 12px; padding: 11px; border-radius: 12px; background: #123828; border: 1px solid #2e6b4f; color: #e8f1ec; font-weight: 600; font-size: 14px; }
+.coach { position: fixed; inset: 0; background: #0d2b1f; z-index: 10; display: flex; flex-direction: column; padding: 12px 14px; }
+.coach[hidden] { display: none; }
+.coach > * { width: 100%; max-width: 620px; margin-left: auto; margin-right: auto; }
+.coach-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 0 10px; }
+.coach-hint { color: #9fc2ae; font-size: 14px; text-align: center; margin: 20px 10px; }
+.msg { padding: 10px 12px; border-radius: 14px; font-size: 14px; line-height: 1.45; max-width: 92%; }
+.msg p { margin: 0 0 6px; } .msg p:last-child { margin-bottom: 0; }
+.msg ul { margin: 4px 0 6px; padding-left: 20px; } .msg li { margin-bottom: 3px; }
+.msg.me { align-self: flex-end; background: #c9a43a; color: #1a1a1a; white-space: pre-wrap; }
+.msg.ai { align-self: flex-start; background: #123828; border: 1px solid #1f4a36; color: #e8f1ec; }
+.msg.err { align-self: flex-start; background: #3a1f1f; border: 1px solid #6b2e2e; color: #f1d4d4; }
+.msg.typing { color: #9fc2ae; font-style: italic; }
+.coach-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.coach-quick button { padding: 7px 10px; border-radius: 16px; background: #123828; border: 1px solid #1f4a36; color: #9fc2ae; font-size: 12px; }
+.coach-input { display: flex; gap: 8px; padding-bottom: env(safe-area-inset-bottom); }
+.coach-input textarea { flex: 1; resize: none; padding: 11px 12px; border-radius: 12px; background: #123828; border: 1px solid #1f4a36; color: #e8f1ec; font: inherit; font-size: 15px; }
+.coach-input button { width: 48px; border-radius: 12px; background: #c9a43a; color: #1a1a1a; font-size: 18px; font-weight: 700; border: none; }
+.coach-input button:disabled { opacity: .5; }

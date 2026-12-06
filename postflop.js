@@ -295,8 +295,9 @@ function answerPost(ai) {
   const title = `${STREET_NAME[P.street]}: ${posOfP(node.p)}`;
   cur.decisions.push({
     post: true, title, ok, chosen: node.a[ai], correctName: shortName(node.a[best]),
-    freqs: node.a.map((a, i) => ({ label: postLabel(a, P), color: postColor(a, node.a), f: f[i] })),
+    freqs: node.a.map((a, i) => ({ code: a, label: postLabel(a, P), color: postColor(a, node.a), f: f[i] })),
     grid: postGridHTML(node, P),
+    rangeMix: rangeMixOf(node, P),
   });
   state.session.t++;
   if (ok) state.session.c++;
@@ -308,6 +309,13 @@ function answerPost(ai) {
     return render();
   }
   postApply(ai, "hero");
+}
+
+// Как солвер играет весь диапазон в этом узле (для ИИ-тренера)
+function rangeMixOf(node, P) {
+  const m = node.a.map(() => 0); let all = 0;
+  node.hands.forEach((h, k) => { const w = node.w[k]; if (w <= 0) return; all += w; node.a.forEach((_, i) => { m[i] += w * node.s[i][k] / node.scale; }); });
+  return node.a.map((a, i) => ({ label: postLabel(a, P), f: all ? m[i] / all : 0 }));
 }
 
 // Сетка: для каждого класса рук — смесь действий по комбо с учётом весов

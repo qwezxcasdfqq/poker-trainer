@@ -62,10 +62,24 @@
     <button id="resetStats" class="reset">Сбросить статистику</button>
   </div>
 
+  <div id="coachScreen" class="coach" hidden>
+    <div class="stats-head">
+      <button id="closeCoach" class="icon">←</button>
+      <h2>🤖 ИИ-тренер</h2>
+    </div>
+    <div id="coachMsgs" class="coach-msgs"></div>
+    <div id="coachQuick" class="coach-quick"></div>
+    <div class="coach-input">
+      <textarea id="coachInput" rows="1" placeholder="Спроси про раздачу…"></textarea>
+      <button id="coachSend">➤</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast" hidden></div>
 
   <script src="ranges.js"></script>
   <script src="postflop.js"></script>
   <script src="app.js"></script>
+  <script src="coach.js"></script>
 </body>
 </html>
