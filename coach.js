@@ -96,8 +96,10 @@ async function coachAsk(text) {
   coach.busy = true; renderCoach();
   try {
     if (!COACH_URL) throw new Error("Тренер ещё не подключён");
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 90000);
     const r = await fetch(COACH_URL, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         initData: (tg && tg.initData) || "",
         context: coachContext(coach.cur),
@@ -105,10 +107,11 @@ async function coachAsk(text) {
       }),
     });
     const data = await r.json().catch(() => ({}));
+    clearTimeout(timer);
     if (!r.ok || data.error) throw new Error(data.error || "Сервер тренера не отвечает");
     coach.msgs.push({ role: "model", text: data.text });
   } catch (e) {
-    coach.msgs.push({ role: "model", err: true, text: "⚠️ " + (e.message || e) });
+    coach.msgs.push({ role: "model", err: true, text: "⚠️ " + (e.name === "AbortError" ? "Тренер не ответил за 90 секунд, попробуйте ещё раз" : (e.message || e)) });
   }
   coach.busy = false; renderCoach();
 }
