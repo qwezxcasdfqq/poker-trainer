@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>HU GTO Тренер</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="style.css?v=1797167124">
+  <link rel="stylesheet" href="style.css?v=1797170769">
 </head>
 <body>
   <div class="app">
@@ -22,6 +22,7 @@
           <button data-stack="40">40bb</button>
           <button data-stack="20">20bb</button>
         </div>
+        <button id="favBtn" class="icon" title="Избранное">⭐</button>
         <button id="statsBtn" class="icon" title="Статистика">📊</button>
       </div>
       <div class="row">
@@ -65,6 +66,14 @@
     <button id="resetStats" class="reset">Сбросить статистику</button>
   </div>
 
+  <div id="favScreen" class="stats" hidden>
+    <div class="stats-head">
+      <button id="closeFav" class="icon">←</button>
+      <h2>⭐ Избранные раздачи</h2>
+    </div>
+    <div id="favBody"></div>
+  </div>
+
   <div id="coachScreen" class="coach" hidden>
     <div class="stats-head">
       <button id="closeCoach" class="icon">←</button>
@@ -80,10 +89,11 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script src="ranges.js?v=1797167124"></script>
-  <script src="postflop.js?v=1797167124"></script>
-  <script src="app.js?v=1797167124"></script>
-  <script src="coach.js?v=1797167124"></script>
-  <script src="learn.js?v=1797167124"></script>
+  <script src="ranges.js?v=1797170769"></script>
+  <script src="postflop.js?v=1797170769"></script>
+  <script src="app.js?v=1797170769"></script>
+  <script src="coach.js?v=1797170769"></script>
+  <script src="learn.js?v=1797170769"></script>
+  <script src="fav.js?v=1797170769"></script>
 </body>
 </html>

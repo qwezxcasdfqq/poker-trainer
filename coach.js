@@ -65,9 +65,10 @@ function openCoach() {
   openCoachWith(cur, coachContext(cur), COACH_QUICK);
 }
 // key — о чём разговор (раздача или сводка ошибок); новый key — новый чат
-function openCoachWith(key, ctx, quick) {
-  if (coach.key !== key) { coach.key = key; coach.msgs = []; }
-  coach.ctx = ctx; coach.quick = quick;
+// msgs — сохранённая переписка (для избранного), onSave — куда сохранять новые ответы
+function openCoachWith(key, ctx, quick, msgs = null, onSave = null) {
+  if (coach.key !== key) { coach.key = key; coach.msgs = msgs ? msgs.slice() : []; }
+  coach.ctx = ctx; coach.quick = quick; coach.onSave = onSave;
   $("#coachScreen").hidden = false;
   document.querySelector(".app").hidden = true;
   if (tg && tg.BackButton) tg.BackButton.show();
@@ -121,6 +122,7 @@ async function coachAsk(text) {
     coach.msgs.push({ role: "model", err: true, text: "⚠️ " + (e.name === "AbortError" ? "Тренер не ответил за 2 минуты, попробуйте ещё раз" : (e.message || e)) });
   }
   coach.busy = false; renderCoach();
+  if (coach.onSave) coach.onSave();
 }
 
 function initCoach() {

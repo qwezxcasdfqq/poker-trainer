@@ -254,3 +254,17 @@ table.weak td:first-child { text-align: left; }
 button.train { padding: 5px 8px; border-radius: 8px; background: #c9a43a; color: #1a1a1a; font-size: 11px; font-weight: 700; border: none; }
 button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10px; }
 .lb-text.fail { color: #ff8a7a; font-weight: 700; }
+
+/* ---------- Избранное ---------- */
+.done-btns .coach-btn { flex: 2; margin: 0; }
+.fav-btn { flex: 1; padding: 11px 6px; border-radius: 12px; background: #123828; border: 1px solid #c9a43a; color: #c9a43a; font-weight: 600; font-size: 14px; }
+.fav-btn.on { background: #c9a43a; color: #1a1a1a; }
+#favScreen[hidden] { display: none; }
+.fav-item { background: #123828; border: 1px solid #1f4a36; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+.fav-top { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.fav-date { color: #6f927f; font-size: 12px; white-space: nowrap; }
+.fav-end { color: #9fc2ae; font-size: 12px; margin: 4px 0 6px; }
+.fav-chat { color: #c9a43a; font-size: 12px; margin-bottom: 6px; }
+.fav-btns { display: flex; gap: 6px; }
+.fav-btns button { flex: 2; padding: 8px 6px; border-radius: 10px; background: #0d2b1f; border: 1px solid #2e6b4f; color: #e8f1ec; font-size: 13px; }
+.fav-btns button.del { flex: 0 0 auto; padding: 8px 12px; color: #ff8a7a; border-color: #6b2e2e; }

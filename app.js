@@ -641,7 +641,7 @@ function renderFeedback() {
     const allOk = cur.decisions.every((d) => d.ok);
     html += `<div class="verdict ${allOk ? "ok" : "bad"}">${allOk ? "✅" : "❌"} ${cur.endText}</div>`;
     html += `<div class="done-btns"><button id="replayBtn" class="replay">↺ Сыграть заново</button><button id="nextBtn" class="next">${cur.single ? "Следующее решение →" : "Следующая раздача →"}</button></div>`;
-    html += `<button id="coachBtn" class="coach-btn">🤖 Разбор с ИИ-тренером</button>`;
+    html += `<div class="done-btns"><button id="coachBtn" class="coach-btn">🤖 Разбор с ИИ-тренером</button><button id="favAdd" class="fav-btn${cur.favId ? " on" : ""}">${cur.favId ? "★ В избранном" : "☆ В избранное"}</button></div>`;
   }
 
   if (showLog) {
@@ -686,6 +686,7 @@ function renderFeedback() {
     $("#nextBtn").onclick = () => deal();
     $("#replayBtn").onclick = () => deal(true);
     $("#coachBtn").onclick = openCoach;
+    $("#favAdd").onclick = toggleFav;
     if (tg && tg.MainButton) { tg.MainButton.setText("Следующая раздача"); tg.MainButton.show(); }
   } else if (tg && tg.MainButton) tg.MainButton.hide();
 }
@@ -938,7 +939,7 @@ function bind() {
   $("#oppRange").onclick = (e) => panelClick(PANELS.opp, e);
   $("#myRange").onclick = (e) => panelClick(PANELS.me, e);
   document.addEventListener("keydown", (e) => {
-    if (!$("#statsScreen").hidden || !$("#coachScreen").hidden || !state.cur) return;
+    if (!$("#statsScreen").hidden || !$("#coachScreen").hidden || !$("#favScreen").hidden || !state.cur) return;
     if (state.cur.phase === "done" && (e.key === " " || e.key === "Enter")) { e.preventDefault(); deal(); return; }
     if (state.cur.phase === "done" && (e.key === "r" || e.key === "R" || e.key === "к" || e.key === "К")) { deal(true); return; }
     const n = parseInt(e.key, 10);
@@ -949,7 +950,7 @@ function bind() {
   });
   if (tg) {
     tg.MainButton && tg.MainButton.onClick(() => { if (state.cur && state.cur.phase === "done") deal(); });
-    tg.BackButton && tg.BackButton.onClick(() => { if (!$("#coachScreen").hidden) closeCoach(); else closeStats(); });
+    tg.BackButton && tg.BackButton.onClick(() => { if (!$("#coachScreen").hidden) closeCoach(); else if (!$("#favScreen").hidden) closeFav(); else closeStats(); });
   }
 }
 
@@ -973,6 +974,7 @@ function confirmReset() {
   await Promise.all([loadAll(), postInit()]);
   initCoach();
   await learnInit();
+  initFav(); await favInit();
   bind();
   deal();
 })();
