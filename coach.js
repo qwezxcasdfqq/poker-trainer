@@ -1,7 +1,7 @@
 // ---------- ИИ-тренер: чат с разбором раздачи (Gemini через наш посредник на Cloudflare) ----------
 let COACH_URL = "https://poker-coach.qwezxcasdfqq.workers.dev"; // адрес посредника, заполняется после выкладки на Cloudflare
 
-const coach = { cur: null, msgs: [], busy: false };
+const coach = { key: null, ctx: "", quick: [], msgs: [], busy: false };
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // Простой Markdown: **жирный**, списки, заголовки
@@ -62,7 +62,12 @@ function postChosenLabel(d) {
 
 function openCoach() {
   const cur = state.cur;
-  if (coach.cur !== cur) { coach.cur = cur; coach.msgs = []; }
+  openCoachWith(cur, coachContext(cur), COACH_QUICK);
+}
+// key — о чём разговор (раздача или сводка ошибок); новый key — новый чат
+function openCoachWith(key, ctx, quick) {
+  if (coach.key !== key) { coach.key = key; coach.msgs = []; }
+  coach.ctx = ctx; coach.quick = quick;
   $("#coachScreen").hidden = false;
   document.querySelector(".app").hidden = true;
   if (tg && tg.BackButton) tg.BackButton.show();
@@ -79,12 +84,14 @@ function renderCoach() {
   const box = $("#coachMsgs");
   let html = "";
   if (!coach.msgs.length) {
-    html += `<div class="coach-hint">Спроси тренера про эту раздачу. Он видит ход раздачи, борд и частоты солвера.</div>`;
+    html += coach.key === "mistakes"
+      ? `<div class="coach-hint">Тренер видит твою статистику по типам ситуаций и последние ошибки. Спроси, что улучшить.</div>`
+      : `<div class="coach-hint">Спроси тренера про эту раздачу. Он видит ход раздачи, борд и частоты солвера.</div>`;
   }
   for (const m of coach.msgs) html += `<div class="msg ${m.role === "user" ? "me" : m.err ? "err" : "ai"}">${m.role === "user" ? esc(m.text) : mdHTML(m.text)}</div>`;
   if (coach.busy) html += `<div class="msg ai typing">Тренер думает…</div>`;
   box.innerHTML = html;
-  $("#coachQuick").innerHTML = coach.busy ? "" : COACH_QUICK.map((q) => `<button>${q}</button>`).join("");
+  $("#coachQuick").innerHTML = coach.busy ? "" : coach.quick.map((q) => `<button>${q}</button>`).join("");
   $("#coachSend").disabled = coach.busy;
   box.scrollTop = box.scrollHeight;
 }
@@ -102,7 +109,7 @@ async function coachAsk(text) {
       method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         initData: (tg && tg.initData) || "",
-        context: coachContext(coach.cur),
+        context: coach.ctx,
         messages: coach.msgs.filter((m) => !m.err).map((m) => ({ role: m.role, text: m.text })),
       }),
     });

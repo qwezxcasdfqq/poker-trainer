@@ -1,0 +1,437 @@
+// ---------- Обучение: ошибки с повторением, быстрые решения, карта слабых мест, курс по уровням ----------
+
+// ===== Хранилище больших данных кусками (в Telegram CloudStorage значение не длиннее 4096 символов) =====
+const BIG = { saved: {}, timers: {} };
+async function bigLoad(name) {
+  const n = +(await Store.get(name + "_n")) || 0;
+  const parts = await Promise.all(Array.from({ length: n }, (_, i) => Store.get(`${name}_${i}`)));
+  parts.forEach((p, i) => (BIG.saved[`${name}_${i}`] = p));
+  try { return n ? JSON.parse(parts.join("")) : null; } catch { return null; }
+}
+function bigSave(name, value) {
+  clearTimeout(BIG.timers[name]);
+  BIG.timers[name] = setTimeout(() => {
+    const s = JSON.stringify(value), size = 3500;
+    const n = Math.ceil(s.length / size) || 1;
+    for (let i = 0; i < n; i++) {
+      const k = `${name}_${i}`, part = s.slice(i * size, (i + 1) * size);
+      if (BIG.saved[k] !== part) { Store.set(k, part); BIG.saved[k] = part; }
+    }
+    const old = +BIG.saved[name + "_n"] || 0;
+    for (let i = n; i < old; i++) { Store.remove(`${name}_${i}`); delete BIG.saved[`${name}_${i}`]; }
+    if (BIG.saved[name + "_n"] !== String(n)) { Store.set(name + "_n", String(n)); BIG.saved[name + "_n"] = String(n); }
+  }, 800);
+}
+
+const L = {
+  mist: [],   // ошибки для повторения
+  tags: {},   // тег -> {t, c}: точность по типам ситуаций
+  course: { level: 0, max: 0, hist: {} }, // курс: текущий и открытый уровень, последние результаты по уровням
+  quickFilter: "ALL",
+};
+const MIN = 60e3, DAY = 864e5;
+const INTERVALS = [10 * MIN, DAY, 3 * DAY, 7 * DAY, 21 * DAY]; // через сколько повторять после верного ответа
+const MAX_MIST = 250;
+
+async function learnInit() {
+  const [m, t, c, q] = await Promise.all([bigLoad("mist"), bigLoad("tagst"), bigLoad("course"), Store.get("qfilter")]);
+  if (Array.isArray(m)) L.mist = m;
+  if (t) L.tags = t;
+  if (c) L.course = { ...L.course, ...c };
+  if (q) L.quickFilter = q;
+  // Перенос старых ошибок префлопа (из статистики) в список повторения — один раз
+  if (!(await Store.get("mist_migrated"))) {
+    for (const stack of Object.keys(SPOTS)) for (const sp of Object.values(SPOTS[stack])) {
+      const st = state.stats[statKey(stack, sp.id)];
+      if (!st) continue;
+      for (const [hand, n] of Object.entries(st.m || {})) {
+        const sit = { type: "pre", stack: +stack, spotId: sp.id, heroPos: sp.hero, hand, cards: makeCards(hand) };
+        const key = sitKey(sit);
+        if (!L.mist.some((m) => m.key === key)) L.mist.push({ id: Math.random().toString(36).slice(2, 10), key, sit, n, box: 0, due: Date.now(), t: Date.now(), last: Date.now(),
+          chosen: "—", best: ACTIONS[sp.strat[hand]].name, f: 0, title: sp.title, tags: [`pre:${stack}:${sp.id}`] });
+      }
+    }
+    saveMist(); Store.set("mist_migrated", "1");
+  }
+}
+const saveMist = () => bigSave("mist", L.mist);
+
+// ===== Текстура флопа =====
+const RV = (r) => "23456789TJQKA".indexOf(r);
+function flopInfo(flop) {
+  const cs = strCards(flop), ranks = cs.map((c) => RV(c[0])).sort((a, b) => b - a);
+  const suits = new Set(cs.map((c) => c[1])).size;
+  const paired = new Set(ranks).size < 3;
+  const u = [...new Set(ranks)];
+  const span = (arr) => arr[0] - arr[arr.length - 1];
+  const wheel = u.includes(12) ? [...u.filter((x) => x !== 12), -1].sort((a, b) => b - a) : null;
+  const connected = !paired && (span(u) <= 4 || (wheel && span(wheel) <= 4));
+  const hi = ranks[0];
+  const height = hi === 12 ? "A" : hi >= 10 ? "KQ" : hi >= 7 ? "mid" : "low";
+  let score = 0;
+  if (suits === 2) score += 1;
+  if (suits === 1) score += 2;
+  if (paired) score += 1;
+  if (connected) score += 1;
+  if (height === "mid" || height === "low") score += 1;
+  const diff = score === 0 ? "easy" : score === 1 ? "medium" : "hard";
+  const tags = [`b:${suits === 1 ? "mono" : suits === 2 ? "two" : "rainbow"}`, `h:${height}`];
+  if (paired) tags.push("b:paired");
+  if (connected) tags.push("b:conn");
+  if (!paired && !connected && suits === 3) tags.push("b:dry");
+  return { suits, paired, connected, height, diff, tags };
+}
+
+const TAG_NAME = {
+  "b:mono": "Одномастный борд", "b:two": "Двухмастный борд", "b:rainbow": "Радуга (3 масти)",
+  "b:paired": "Спаренный борд", "b:conn": "Связанный борд", "b:dry": "Сухой борд",
+  "h:A": "Борд с тузом", "h:KQ": "Старшая карта K/Q/J", "h:mid": "Средний борд (старшая 9–T)", "h:low": "Низкий борд (до 8)",
+  "pos:IP": "Ты в позиции (SB)", "pos:OOP": "Ты без позиции (BB)",
+  "k:srp": "Обычный банк", "k:3bp": "3-бет банк",
+  "st:flop": "Флоп", "st:turn": "Тёрн", "st:river": "Ривер",
+  "d:first": "Первым: ставить или чекать", "d:face": "Против ставки: фолд, колл или рейз",
+};
+function tagName(t) {
+  if (t.startsWith("pre:")) { const [, stack, id] = t.split(":"); const sp = SPOTS[stack] && SPOTS[stack][id]; return `Префлоп ${stack}bb: ${sp ? sp.title : id}`; }
+  return TAG_NAME[t] || t;
+}
+
+// ===== Запись каждого решения =====
+function decisionTags(cur) {
+  const P = cur.post;
+  if (!P) return [`pre:${cur.stack}:${cur.spot.id}`];
+  const node = P.node;
+  return [...flopInfo(cur.postSeed.flop).tags, `pos:${cur.heroPos === "SB" ? "IP" : "OOP"}`, `k:${P.kind}`, `st:${P.street}`,
+    node.a.includes("f") ? "d:face" : "d:first"];
+}
+
+// Описание ситуации, чтобы раздать её заново прямо с этого решения
+function situationOf(cur) {
+  const base = { stack: cur.stack, heroPos: cur.heroPos, hand: cur.hand, cards: cur.cards, botHand: cur.botHand, botCards: cur.botCards };
+  const P = cur.post;
+  if (!P) return { ...base, type: "pre", spotId: cur.spot.id };
+  return { ...base, type: "post", kind: P.kind, flop: cur.postSeed.flop, perm: cur.postSeed.perm,
+    turn: P.street !== "flop" ? cur.postSeed.turn : null, river: P.street === "river" ? cur.postSeed.river : null,
+    flopPath: P.path.slice(), hist: P.street === "flop" ? [] : P.hist.filter((x, i) => !(P.street === "river" && i === P.riverAt)), street: P.street };
+}
+function sitKey(s) {
+  return s.type === "pre" ? `pre|${s.stack}|${s.spotId}|${s.hand}` : `post|${s.kind}|${s.flop}|${s.heroPos}|${s.flopPath.join("-")}|${s.street}|${s.hist.join(".")}|${s.hand}`;
+}
+
+// Вызывается после каждого ответа героя: f — частота выбранного действия у солвера (на префлопе 0 или 1)
+function learnRecord(cur, ok, info) {
+  for (const t of decisionTags(cur)) {
+    const s = L.tags[t] || (L.tags[t] = { t: 0, c: 0 });
+    s.t++; if (ok) s.c++;
+  }
+  bigSave("tagst", L.tags);
+
+  // Повторение: первое решение в раздаче из списка ошибок — это и есть проверка
+  if (cur.reviewId && !cur.reviewDone) {
+    cur.reviewDone = true;
+    const it = L.mist.find((m) => m.id === cur.reviewId);
+    if (it) {
+      if (ok) {
+        it.box++; it.ok = (it.ok || 0) + 1;
+        if (it.box >= INTERVALS.length) L.mist = L.mist.filter((m) => m !== it);
+        else it.due = Date.now() + INTERVALS[it.box];
+      } else { it.box = 0; it.n++; it.due = Date.now() + 3 * MIN; }
+      saveMist();
+    }
+  } else if (!ok) {
+    const sit = situationOf(cur), key = sitKey(sit);
+    let it = L.mist.find((m) => m.key === key);
+    if (it) { it.n++; it.box = 0; it.due = Date.now() + 3 * MIN; }
+    else {
+      it = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), key, sit, n: 1, box: 0, due: Date.now() + 3 * MIN, t: Date.now() };
+      L.mist.push(it);
+    }
+    Object.assign(it, { chosen: info.chosen, best: info.best, f: info.f, title: info.title, tags: decisionTags(cur), last: Date.now() });
+    if (L.mist.length > MAX_MIST) { L.mist.sort((a, b) => b.last - a.last); L.mist.length = MAX_MIST; }
+    saveMist();
+  }
+
+  // Курс: результат идёт в текущий уровень, если раздача из курса
+  if (cur.courseLevel !== undefined && courseCounts(cur)) {
+    const lv = LEVELS[cur.courseLevel], h = (L.course.hist[lv.id] || "") + (ok ? "1" : "0");
+    L.course.hist[lv.id] = h.slice(-lv.need);
+    const st = levelStat(cur.courseLevel);
+    if (st.passed && cur.courseLevel === L.course.max && L.course.max < LEVELS.length - 1) {
+      L.course.max++;
+      cur.levelUp = true;
+    }
+    bigSave("course", L.course);
+  }
+}
+const isRough = (m) => m.f === undefined || m.f < 0.03;
+const dueItems = () => L.mist.filter((m) => m.due <= Date.now());
+
+// ===== Курс =====
+const LEVELS = [
+  { id: "p1", title: "Префлоп: открытие с баттона (SB)", type: "pre", stack: 100, spots: ["SB_OPEN"], need: 30, acc: 0.9 },
+  { id: "p2", title: "Префлоп: BB против рейза", type: "pre", stack: 100, spots: ["BB_VS_RAISE"], need: 30, acc: 0.9 },
+  { id: "p3", title: "Префлоп: 3-беты, 4-беты и олл-ины", type: "pre", stack: 100, spots: ["SB_VS_3BET", "BB_VS_4BET", "SB_VS_5BET"], need: 30, acc: 0.9 },
+  { id: "f1", title: "Флоп: сухие борды (радуга, старшие карты)", type: "flop", kind: "srp", diff: ["easy"], need: 30, acc: 0.85 },
+  { id: "f2", title: "Флоп: борды с одним усложнением (две масти, пара, связность или средние карты)", type: "flop", kind: "srp", diff: ["medium"], need: 30, acc: 0.85 },
+  { id: "f3", title: "Флоп: сложные борды (одномастные, несколько усложнений)", type: "flop", kind: "srp", diff: ["hard"], need: 30, acc: 0.8 },
+  { id: "f4", title: "Флоп: 3-бет банк", type: "flop", kind: "3bp", diff: ["easy", "medium", "hard"], need: 30, acc: 0.8 },
+  { id: "t1", title: "Тёрн и ривер: доигрываем раздачу с флопа", type: "post", kind: "srp", need: 25, acc: 0.8 },
+  { id: "t2", title: "Тёрн и ривер в 3-бет банке", type: "post", kind: "3bp", need: 25, acc: 0.8 },
+  { id: "s40", title: "Префлоп 40bb", type: "pre", stack: 40, spots: null, need: 30, acc: 0.9 },
+  { id: "s20", title: "Префлоп 20bb", type: "pre", stack: 20, spots: null, need: 30, acc: 0.9 },
+];
+// В уровне «тёрн и ривер» засчитываются только решения на тёрне и ривере
+function courseCounts(cur) {
+  const lv = LEVELS[cur.courseLevel];
+  if (lv.type === "post") return cur.post && cur.post.street !== "flop";
+  return true;
+}
+function levelStat(i) {
+  const lv = LEVELS[i], h = L.course.hist[lv.id] || "";
+  const c = [...h].filter((x) => x === "1").length;
+  return { n: h.length, c, acc: h.length ? c / h.length : 0, passed: h.length >= lv.need && c / h.length >= lv.acc };
+}
+
+// ===== Раздачи =====
+// Префлоп-действия до флопа в обычном и 3-бет банке
+const PRE_PATH = { srp: [["SB_OPEN", "raise"], ["BB_VS_RAISE", "call"]], "3bp": [["SB_OPEN", "raise"], ["BB_VS_RAISE", "3bet"], ["SB_VS_3BET", "call"]] };
+
+// Ситуация сразу с флопа: префлоп уже сыгран, дальше — по сценарию (script) или живая игра
+function startSituation(sit, opts = {}) {
+  stopPlay(); clearTimeout(botTimer); postAbort();
+  const stack = 100;
+  const cur = state.cur = {
+    mode: "sit", sit, stack, heroPos: sit.heroPos, hand: sit.hand, cards: sit.cards, botHand: sit.botHand, botCards: sit.botCards,
+    spot: null, phase: "busy", busyText: "Раздаю флоп…", answered: null,
+    inv: { SB: 0.5, BB: 1 }, bubbles: {}, path: [], log: [], decisions: [], sel: 0,
+    revealed: false, endText: "", postTried: true,
+    postSeed: { kind: sit.kind, flop: sit.flop, perm: sit.perm, turn: sit.turn || null, river: sit.river || null, rolls: [] },
+    script: { flop: (sit.flopPath || []).slice(), hist: (sit.hist || []).slice() },
+    single: !!opts.single, reviewId: opts.reviewId, courseLevel: opts.courseLevel,
+  };
+  for (const [id, act] of PRE_PATH[sit.kind]) {
+    const ref = SPOTS[stack][id], label = labelOf(ref, act), amt = amountOf(label);
+    if (amt !== null) cur.inv[ref.hero] = amt;
+    cur.path.push([id, act]);
+    cur.log.push({ who: ref.hero === cur.heroPos ? "hero" : "bot", pos: ref.hero, label, pre: true });
+  }
+  PANELS.opp.len = PANELS.me.len = 0;
+  startPostflop(sit.kind).then((ok) => {
+    if (!ok && state.cur === cur) { cur.phase = "done"; cur.endText = "Не удалось раздать эту ситуацию"; render(); }
+  });
+}
+
+// Случайная ситуация на флопе: флоп по фильтру, рука героя и бота из диапазонов солвера
+async function randomFlopSituation(kind, flopOk, heroPos) {
+  const list = (POST.index && POST.index[kind]) || [];
+  const fresh = list.filter((f) => flopOk(f) && !POST.seen[kind].has(f));
+  const pool = fresh.length ? fresh : list.filter(flopOk);
+  if (!pool.length) return null;
+  const flop = pool[Math.floor(Math.random() * pool.length)];
+  const sh = SUIT_UP.split("").sort(() => Math.random() - 0.5);
+  const perm = { c: sh[0], d: sh[1], h: sh[2], s: sh[3] };
+  const lib = await loadLib(flop, kind);
+  const pos = heroPos || (Math.random() < 0.5 ? "SB" : "BB");
+  const hp = pOfPos(pos);
+  const map = (h) => strCards(h).map(([r, s]) => [r, perm[s]]);
+  const board = strCards(flop).map(([r, s]) => [r, perm[s]]);
+  const heroCombo = map(lib.hands[hp][Math.floor(Math.random() * lib.hands[hp].length)]);
+  const bots = lib.hands[1 - hp].map(map).filter((c) => !c.some((x) => heroCombo.some((y) => sameCard(x, y)) || board.some((y) => sameCard(x, y))));
+  const botCombo = bots[Math.floor(Math.random() * bots.length)];
+  const cls = (cs) => classOf(cs.map((c) => c.join("")).join(""));
+  return { type: "post", kind, flop, perm, heroPos: pos, cards: heroCombo, hand: cls(heroCombo), botCards: botCombo, botHand: cls(botCombo), flopPath: [], hist: [], street: "flop" };
+}
+
+const QUICK_FILTERS = {
+  ALL: { title: "Все флопы", kind: "srp", ok: () => true },
+  easy: { title: "Сухие (простые)", kind: "srp", ok: (f) => flopInfo(f).diff === "easy" },
+  medium: { title: "С одним усложнением", kind: "srp", ok: (f) => flopInfo(f).diff === "medium" },
+  hard: { title: "Сложные", kind: "srp", ok: (f) => flopInfo(f).diff === "hard" },
+  "3bp": { title: "3-бет банк", kind: "3bp", ok: () => true },
+};
+// Фильтр по тегу из карты слабых мест (например, "b:mono" или "pos:OOP")
+function quickSpec(filter) {
+  if (QUICK_FILTERS[filter]) return QUICK_FILTERS[filter];
+  const t = filter.replace(/^tag:/, "");
+  const spec = { title: "Слабое место: " + tagName(t), kind: "srp", ok: () => true };
+  if (t.startsWith("b:") || t.startsWith("h:")) spec.ok = (f) => flopInfo(f).tags.includes(t);
+  if (t === "pos:IP") spec.pos = "SB";
+  if (t === "pos:OOP") spec.pos = "BB";
+  if (t === "k:3bp") spec.kind = "3bp";
+  return spec;
+}
+
+async function quickDeal() {
+  const spec = quickSpec(L.quickFilter);
+  const sit = await randomFlopSituation(spec.kind, spec.ok, spec.pos);
+  if (!sit) { toast("Нет подходящих флопов"); L.quickFilter = "ALL"; return quickDeal(); }
+  startSituation(sit, { single: true });
+}
+
+async function courseDeal() {
+  const i = Math.min(L.course.level, L.course.max), lv = LEVELS[i];
+  if (lv.type === "pre") {
+    const all = Object.values(SPOTS[lv.stack]);
+    const spots = lv.spots ? all.filter((s) => lv.spots.includes(s.id)) : all;
+    const spot = spots[Math.floor(Math.random() * spots.length)];
+    const hand = weightedPick(spot.heroRange, combos);
+    startSpot(spot, hand, makeCards(hand));
+    state.cur.courseLevel = i;
+    return render();
+  }
+  const ok = lv.diff ? (f) => lv.diff.includes(flopInfo(f).diff) : () => true;
+  const sit = await randomFlopSituation(lv.kind, ok);
+  if (!sit) return toast("Флопы ещё не загрузились");
+  startSituation(sit, { single: lv.type === "flop", courseLevel: i });
+}
+
+function reviewDeal() {
+  const due = dueItems();
+  if (!due.length) return false;
+  // Сначала грубые ошибки, потом самые «просроченные»
+  due.sort((a, b) => (isRough(b) - isRough(a)) || a.due - b.due);
+  const it = due[0], s = it.sit;
+  if (s.type === "pre") {
+    const spot = SPOTS[s.stack][s.spotId];
+    startSpot(spot, s.hand, s.cards);
+    state.cur.reviewId = it.id;
+    render();
+  } else startSituation(s, { single: true, reviewId: it.id });
+  return true;
+}
+
+// Главный выбор следующей раздачи для новых режимов. Возвращает true, если раздал.
+function learnDeal() {
+  if (state.weakMode) {
+    if (reviewDeal()) return true;
+    const next = L.mist.length ? Math.min(...L.mist.map((m) => m.due)) : 0;
+    toast(L.mist.length ? `Повторять пока нечего — следующее повторение ${whenText(next)}` : "Ошибок для повторения нет");
+    state.weakMode = false; saveSettings();
+  }
+  if (state.mode === "quick") { quickDeal(); return true; }
+  if (state.mode === "learn") {
+    // В курсе каждая четвёртая раздача — повторение ошибки, если есть что повторить
+    if (dueItems().length && Math.random() < 0.25 && reviewDeal()) return true;
+    courseDeal(); return true;
+  }
+  return false;
+}
+
+function whenText(t) {
+  const d = t - Date.now();
+  if (d < MIN) return "через минуту";
+  if (d < 3600e3) return `через ${Math.ceil(d / MIN)} мин`;
+  if (d < DAY) return `через ${Math.ceil(d / 3600e3)} ч`;
+  return `через ${Math.ceil(d / DAY)} дн`;
+}
+
+// ===== Панель режима над столом =====
+function renderLearnBar() {
+  const box = $("#learnBar");
+  const cur = state.cur;
+  let html = "";
+  if (state.mode === "learn") {
+    const i = Math.min(L.course.level, L.course.max), lv = LEVELS[i], st = levelStat(i);
+    const pct = Math.round(st.acc * 100), fill = Math.min(1, st.n / lv.need) * 100;
+    html += `<div class="lb-title">Уровень ${i + 1} из ${LEVELS.length}: ${lv.title}</div>
+      <div class="lb-text">${st.passed ? "✅ Уровень пройден" : `Решений: ${st.n}/${lv.need} · точность ${st.n ? pct + "%" : "—"} (нужно ${Math.round(lv.acc * 100)}%)`}${lv.type === "post" ? " · считаются тёрн и ривер" : ""}</div>
+      <div class="fp-bar"><div style="width:${fill}%;background:${st.n >= lv.need ? (st.passed ? "#2e9e5b" : "#e05a3a") : "#c9a43a"}"></div></div>`;
+  }
+  if (state.mode === "quick") html += `<div class="lb-text">⚡ ${quickSpec(L.quickFilter).title} · одно решение на флопе</div>`;
+  if (cur && cur.reviewId) html += `<div class="lb-text review">🔁 Повторение ошибки${cur.reviewDone ? "" : " — реши заново"}</div>`;
+  if (cur && cur.levelUp) html += `<div class="lb-text up">🎉 Уровень пройден! Открыт следующий: ${LEVELS[L.course.max].title}</div>`;
+  box.innerHTML = html;
+  box.hidden = !html;
+}
+
+function weakLabel() {
+  const n = dueItems().length;
+  return `🔁 Повторить ошибки${n ? ` (${n})` : ""}`;
+}
+
+// Список уровней/фильтров для выпадающего меню
+function learnSelectHTML() {
+  if (state.mode === "learn") {
+    return LEVELS.map((lv, i) => {
+      const st = levelStat(i), lock = i > L.course.max;
+      return `<option value="${i}" ${lock ? "disabled" : ""}>${st.passed ? "✅" : lock ? "🔒" : "▶️"} ${i + 1}. ${lv.title}</option>`;
+    }).join("");
+  }
+  const opts = Object.entries(QUICK_FILTERS).map(([k, v]) => `<option value="${k}">${v.title}</option>`);
+  if (!QUICK_FILTERS[L.quickFilter]) opts.push(`<option value="${L.quickFilter}">${quickSpec(L.quickFilter).title}</option>`);
+  return opts.join("");
+}
+function learnSelectValue() { return state.mode === "learn" ? String(Math.min(L.course.level, L.course.max)) : L.quickFilter; }
+function learnSelectChange(v) {
+  if (state.mode === "learn") { L.course.level = +v; bigSave("course", L.course); }
+  else { L.quickFilter = v; Store.set("qfilter", v); }
+}
+
+// ===== Карта слабых мест и список ошибок (экран статистики) =====
+function weakRows() { return Object.entries(L.tags).filter(([, s]) => s.t >= 5).map(([tag, s]) => ({ tag, n: s.t, acc: s.c / s.t })).sort((a, b) => a.acc - b.acc); }
+function weakMapHTML() {
+  const rows = weakRows();
+  let html = `<h3>Карта слабых мест</h3>`;
+  if (!rows.length) return html + `<p class="hint">Появится, когда наберётся хотя бы 5 решений одного типа.</p>`;
+  html += `<table class="weak"><tr><th>Ситуация</th><th>Решений</th><th>Точность</th><th></th></tr>` + rows.slice(0, 14).map((r) => {
+    const pct = Math.round(r.acc * 100);
+    const trainable = r.tag.startsWith("pre:") || /^(b:|h:|pos:|k:)/.test(r.tag);
+    return `<tr><td>${tagName(r.tag)}</td><td>${r.n}</td><td class="${pct >= 85 ? "good" : pct >= 65 ? "mid" : "low"}">${pct}%</td>
+      <td>${trainable && pct < 90 ? `<button class="train" data-tag="${r.tag}">Тренировать</button>` : ""}</td></tr>`;
+  }).join("") + `</table><p class="hint">Сверху — где ошибаешься чаще всего. «Тренировать» раздаёт именно такие ситуации.</p>`;
+  return html;
+}
+
+// Флоп ситуации в тех мастях, что были на столе
+const sitFlop = (s) => strCards(s.flop).map(([r, su]) => [r, s.perm[su]]);
+function mistListHTML() {
+  const due = dueItems().length;
+  let html = `<h3>Ошибки на повторение</h3>`;
+  if (!L.mist.length) return html + `<p class="hint">Пока ошибок нет.</p>`;
+  const rough = L.mist.filter(isRough).length;
+  html += `<p class="hint">Всего ${L.mist.length}: грубых ${rough}, неточностей ${L.mist.length - rough}. Готово к повторению сейчас: <b>${due}</b>.
+    Ошибка уходит из списка, когда ответишь на неё верно 5 раз с растущими промежутками (10 мин → 1 день → 3 дня → неделя → 3 недели).</p>`;
+  if (due) html += `<button class="train big" data-review="1">🔁 Повторить сейчас (${due})</button>`;
+  const list = L.mist.slice().sort((a, b) => b.last - a.last).slice(0, 12);
+  html += `<div class="mistakes">${list.map((m) => {
+    const s = m.sit, where = s.type === "pre" ? m.title : `${m.title} · ${[...sitFlop(s), ...(s.turn ? [s.turn] : []), ...(s.river ? [s.river] : [])].map(cardText).join(" ")}`;
+    return `<div class="mis"><b>${s.hand}</b><span>${where}</span><span class="cnt">${isRough(m) ? "грубая" : "неточн."}</span><span class="ans">верно: ${m.best}</span></div>`;
+  }).join("")}</div>`;
+  return html;
+}
+
+function statsClick(e) {
+  const b = e.target.closest("button.train"); if (!b) return;
+  if (b.dataset.review) { state.weakMode = true; saveSettings(); closeStats(); return deal(); }
+  const tag = b.dataset.tag;
+  if (tag.startsWith("pre:")) {
+    const [, stack, id] = tag.split(":");
+    state.mode = "spot"; state.stack = +stack; state.spotFilter = id;
+  } else {
+    state.mode = "quick"; L.quickFilter = "tag:" + tag; Store.set("qfilter", L.quickFilter);
+  }
+  state.weakMode = false; saveSettings(); closeStats(); deal();
+}
+
+// ===== Разбор ошибок от ИИ-тренера =====
+function mistakesContext() {
+  const L2 = [];
+  L2.push("Это не одна раздача, а сводка статистики ученика по всем раздачам. Нужно найти закономерности в ошибках.");
+  L2.push("", "Точность по типам ситуаций (решений, % верных):");
+  for (const r of weakRows()) L2.push(`- ${tagName(r.tag)}: ${r.n} решений, ${Math.round(r.acc * 100)}% верно`);
+  for (const stack of Object.keys(SPOTS)) for (const sp of Object.values(SPOTS[stack])) {
+    const st = state.stats[statKey(stack, sp.id)];
+    if (st && st.t) L2.push(`- Префлоп ${stack}bb «${sp.title}»: ${st.t} решений, ${Math.round(st.c / st.t * 100)}% верно`);
+  }
+  L2.push("", "Последние ошибки (рука; ситуация; что выбрал; как играет солвер):");
+  for (const m of L.mist.slice().sort((a, b) => b.last - a.last).slice(0, 40)) {
+    const s = m.sit;
+    const where = s.type === "pre" ? `${s.stack}bb, ${m.title}` : `${s.kind === "3bp" ? "3-бет банк" : "обычный банк"}, ${s.heroPos === "SB" ? "в позиции" : "без позиции"}, флоп ${sitFlop(s).map(cardText).join(" ")}${s.turn ? ", тёрн " + cardText(s.turn) : ""}${s.river ? ", ривер " + cardText(s.river) : ""}, ${m.title}`;
+    L2.push(`- ${s.cards.map(cardText).join(" ")} (${s.hand}); ${where}; выбрал «${m.chosen}»${m.f !== undefined ? ` (солвер так играет в ${Math.round(m.f * 100)}% случаев)` : ""}; верно «${m.best}»; ошибок здесь: ${m.n}`);
+  }
+  return L2.join("\n");
+}
+function openMistakesCoach() {
+  closeStats();
+  openCoachWith("mistakes", mistakesContext(), ["Найди 3–5 главных закономерностей в моих ошибках", "Какие правила мне выучить в первую очередь?", "Составь план тренировок на неделю"]);
+}

@@ -11,8 +11,10 @@
   <div class="app">
     <header>
       <div id="modeSel" class="seg mode">
-        <button data-mode="play">🃏 Играть раздачу</button>
-        <button data-mode="spot">🎯 Отдельные споты</button>
+        <button data-mode="learn">📚 Курс</button>
+        <button data-mode="quick">⚡ Флопы</button>
+        <button data-mode="play">🃏 Раздача</button>
+        <button data-mode="spot">🎯 Споты</button>
       </div>
       <div class="row">
         <div id="stackSel" class="seg">
@@ -32,6 +34,7 @@
         <span id="session"></span>
       </div>
       <div id="flopProg" class="flop-prog" hidden></div>
+      <div id="learnBar" class="learn-bar" hidden></div>
     </header>
 
     <div id="spotTitle" class="spot-title"></div>
@@ -81,5 +84,6 @@
   <script src="postflop.js"></script>
   <script src="app.js"></script>
   <script src="coach.js"></script>
+  <script src="learn.js"></script>
 </body>
 </html>

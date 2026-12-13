@@ -259,6 +259,7 @@ async function loadAll() {
   if (!SPOT_DEFS[state.stack]) state.stack = 100;
   if (state.spotFilter !== "ALL" && !SPOTS[state.stack][state.spotFilter]) state.spotFilter = "ALL";
   if (!["RANDOM", "SB", "BB"].includes(state.playPos)) state.playPos = "RANDOM";
+  if (!["play", "spot", "quick", "learn"].includes(state.mode)) state.mode = "play";
   const jobs = [];
   for (const stack of Object.keys(SPOTS)) for (const id of Object.keys(SPOTS[stack])) {
     jobs.push(Store.get("st_" + statKey(stack, id)).then((v) => {
@@ -301,6 +302,8 @@ function deal(replay = false) {
   if (!prev) postAbort();
   if (prev && prev.mode === "play") return dealPlay(prev);
   if (prev && prev.mode === "spot") return startSpot(prev.startSpot, prev.hand, prev.cards, prev);
+  if (prev && prev.mode === "sit") return startSituation(prev.sit, { single: prev.single, courseLevel: prev.courseLevel });
+  if (learnDeal()) return;
   if (isPlay()) return dealPlay();
 
   const spots = availableSpots();
@@ -459,6 +462,7 @@ function answer(action) {
     st.m[cur.hand] = (st.m[cur.hand] || 0) + 1;
   }
   saveStat(sp.stack, sp.id);
+  learnRecord(cur, ok, { chosen: ACTIONS[action].name, best: ACTIONS[correct].name, f: ok ? 1 : 0, title: sp.title });
   if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(ok ? "success" : "error");
 
   if (!ok) {
@@ -555,7 +559,9 @@ function render() {
   const now = cur.phase === "hero" ? " · сейчас: " + (P ? STREET_NAME[P.street] : cur.spot.title) : "";
   $("#spotTitle").textContent = cur.mode === "play"
     ? `Раздача с начала · ${stack}bb · ты на ${heroPos}${now}`
-    : `Старт со спота «${cur.startSpot.title}» · ${stack}bb${cur.spot !== cur.startSpot ? now : ""}`;
+    : cur.mode === "sit"
+      ? `${cur.sit.kind === "3bp" ? "3-бет банк" : "Обычный банк"} · ты на ${heroPos}${now}`
+      : `Старт со спота «${cur.startSpot.title}» · ${stack}bb${cur.spot !== cur.startSpot ? now : ""}`;
 
   // Кнопки действий
   const actBox = $("#actions");
@@ -563,7 +569,7 @@ function render() {
     actBox.innerHTML = `<div class="waiting">Соперник думает…</div>`;
   } else if (cur.phase === "busy") {
     actBox.innerHTML = `<div class="waiting">${cur.busyText}</div>`;
-  } else if (P && P.node && (cur.phase === "hero" || (cur.phase === "done" && P.node.p === P.heroP && cur.decisions.length && !cur.decisions[cur.decisions.length - 1].ok))) {
+  } else if (P && P.node && (cur.phase === "hero" || (cur.phase === "done" && P.node.p === P.heroP && cur.decisions.length && (cur.single || !cur.decisions[cur.decisions.length - 1].ok)))) {
     const nd = P.node;
     const best = nd.a.reduce((b, _, i) => (nd.s[i][nd.heroIdx] > nd.s[b][nd.heroIdx] ? i : b), 0);
     const showAns = cur.answered !== null && cur.answered !== undefined;
@@ -589,6 +595,7 @@ function render() {
 
   renderOppRange();
   renderFeedback();
+  renderLearnBar();
 
   const s = state.session;
   $("#session").textContent = s.t ? `Решений: ${s.c}/${s.t} (${Math.round(s.c / s.t * 100)}%)` : "Решений: 0/0";
@@ -621,7 +628,7 @@ function renderFeedback() {
   if (done) {
     const allOk = cur.decisions.every((d) => d.ok);
     html += `<div class="verdict ${allOk ? "ok" : "bad"}">${allOk ? "✅" : "❌"} ${cur.endText}</div>`;
-    html += `<div class="done-btns"><button id="replayBtn" class="replay">↺ Сыграть заново</button><button id="nextBtn" class="next">Следующая раздача →</button></div>`;
+    html += `<div class="done-btns"><button id="replayBtn" class="replay">↺ Сыграть заново</button><button id="nextBtn" class="next">${cur.single ? "Следующее решение →" : "Следующая раздача →"}</button></div>`;
     html += `<button id="coachBtn" class="coach-btn">🤖 Разбор с ИИ-тренером</button>`;
   }
 
@@ -677,7 +684,12 @@ function renderControls() {
   document.querySelectorAll("#modeSel button").forEach((b) =>
     b.classList.toggle("on", b.dataset.mode === state.mode));
   const sel = $("#spotSel");
-  if (isPlay()) {
+  const learnMode = state.mode === "quick" || state.mode === "learn";
+  $("#stackSel").hidden = learnMode;
+  if (learnMode) {
+    sel.innerHTML = learnSelectHTML();
+    sel.value = learnSelectValue();
+  } else if (isPlay()) {
     sel.innerHTML = `
       <option value="RANDOM">Позиция: случайная</option>
       <option value="SB">Позиция: SB (баттон)</option>
@@ -691,7 +703,7 @@ function renderControls() {
   $("#oppBtn").classList.toggle("on", state.showOpp);
   $("#myBtn").classList.toggle("on", state.showMe);
   $("#weakBtn").classList.toggle("on", state.weakMode);
-  $("#weakBtn").hidden = isPlay();
+  $("#weakBtn").textContent = weakLabel();
 }
 
 // ---------- Диапазоны по шагам: соперника и свой ----------
@@ -846,6 +858,7 @@ function renderStats() {
         `<div class="mis"><b>${x.h}</b><span>${x.sp.title} · ${x.stack}bb</span><span class="cnt">×${x.n}</span><span class="ans" style="color:${ACTIONS[x.sp.strat[x.h]].color}">${ACTIONS[x.sp.strat[x.h]].name}</span></div>`).join("")}</div>
        <p class="hint">Ошибка уходит из списка, когда ответишь на эту руку правильно столько же раз.</p>`
     : `<p class="hint">Пока ошибок нет.</p>`);
+  html = `<button class="coach-btn" id="mistCoachBtn">🤖 Разбор моих ошибок с ИИ-тренером</button>` + mistListHTML() + weakMapHTML() + html;
   $("#statsBody").innerHTML = html;
 }
 
@@ -878,7 +891,8 @@ function bind() {
     saveSettings(); deal();
   };
   $("#spotSel").onchange = (e) => {
-    if (isPlay()) state.playPos = e.target.value; else state.spotFilter = e.target.value;
+    if (state.mode === "quick" || state.mode === "learn") learnSelectChange(e.target.value);
+    else if (isPlay()) state.playPos = e.target.value; else state.spotFilter = e.target.value;
     saveSettings(); deal();
   };
   $("#modeSel").onclick = (e) => {
@@ -889,15 +903,17 @@ function bind() {
   $("#myBtn").onclick = () => { state.showMe = !state.showMe; saveSettings(); render(); };
   $("#weakBtn").onclick = () => {
     state.weakMode = !state.weakMode; saveSettings();
-    toast(state.weakMode ? "Режим ошибок: раздаю руки, в которых ты ошибался" : "Обычный режим");
+    toast(state.weakMode ? "Повторение: раздаю ситуации, где ты ошибался" : "Обычный режим");
     deal();
   };
   $("#statsBtn").onclick = openStats;
   $("#closeStats").onclick = closeStats;
+  $("#statsBody").onclick = (e) => { if (e.target.closest("#mistCoachBtn")) return openMistakesCoach(); statsClick(e); };
   $("#resetStats").onclick = () => {
     if (!confirmReset()) return;
     for (const k of Object.keys(state.stats)) Store.remove("st_" + k);
     state.stats = {}; state.session = { c: 0, t: 0 };
+    L.tags = {}; L.mist = []; bigSave("tagst", L.tags); saveMist();
     renderStats(); render();
   };
   $("#actions").onclick = (e) => {
@@ -944,6 +960,7 @@ function confirmReset() {
   }
   await Promise.all([loadAll(), postInit()]);
   initCoach();
+  await learnInit();
   bind();
   deal();
 })();

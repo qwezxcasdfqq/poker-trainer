@@ -240,6 +240,12 @@ async function postNext() {
   }
   P.node = node;
   const pos = posOfP(node.p);
+  // Ситуация по сценарию: действия до нужного решения делаются сами
+  const sc = cur.script, q = sc && (P.street === "flop" ? sc.flop : sc.hist);
+  if (q && q.length) {
+    const x = q.shift(), ai = P.street === "flop" ? node.a.indexOf(x) : x;
+    if (ai >= 0 && ai < node.a.length) return postApply(ai, pos === cur.heroPos ? "hero" : "bot", true);
+  }
   if (pos === cur.heroPos) {
     cur.phase = "hero"; cur.answered = null;
     render();
@@ -256,11 +262,11 @@ async function postNext() {
       while (i < probs.length - 1 && (r -= probs[i]) > 0) i++;
       while (probs[i] === 0 && i > 0) i--;
       postApply(i, "bot");
-    }, BOT_DELAY);
+    }, cur.single ? 350 : BOT_DELAY);
   }
 }
 
-function postApply(ai, who) {
+function postApply(ai, who, scripted = false) {
   const cur = state.cur, P = cur.post, node = P.node;
   const a = node.a[ai], pos = posOfP(node.p), opp = other(pos);
   const label = postLabel(a, P);
@@ -268,7 +274,7 @@ function postApply(ai, who) {
   else if ("bra".includes(a[0])) P.bets[pos] = +a.slice(1);
   cur.inv[pos] = P.bets[pos] / 10;
   cur.bubbles[pos] = label.replace(/ \(.*\)/, "").replace("bb", "");
-  cur.log.push({ who, pos, label });
+  cur.log.push(scripted ? { who, pos, label, pre: true } : { who, pos, label });
   // Шаги для панелей диапазонов: как разошёлся диапазон и что осталось после действия
   const street = STREET_NAME[P.street];
   const hands = P.street === "flop" ? P.hands[node.p] : P.thands[node.p];
@@ -302,6 +308,15 @@ function answerPost(ai) {
   state.session.t++;
   if (ok) state.session.c++;
   if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(ok ? "success" : "error");
+  learnRecord(cur, ok, { chosen: postLabel(node.a[ai], P), best: postLabel(node.a[best], P), f: f[ai], title });
+  if (cur.single) {
+    // Режим одного решения: сразу показываем ответ
+    cur.log.push({ who: "hero", pos: cur.heroPos, label: postLabel(node.a[ai], P) });
+    cur.endText = ok ? `Верно! Солвер играет так в ${Math.round(f[ai] * 100)}% случаев`
+      : `Ошибка: «${postLabel(node.a[ai], P)}» — солвер так играет в ${Math.round(f[ai] * 100)}% случаев`;
+    cur.phase = "done"; cur.revealed = true; cur.sel = cur.decisions.length - 1;
+    return render();
+  }
   if (!ok) {
     cur.log.push({ who: "hero", pos: cur.heroPos, label: postLabel(node.a[ai], P) });
     cur.endText = `Ошибка: ${STREET_NAME[P.street].toLowerCase()}, «${postLabel(node.a[ai], P)}» — так солвер почти не играет`;
@@ -412,6 +427,7 @@ function dealRiver(mask) {
   const river = sr && ok(cardId(sr)) && !usedCards(cur).some((c) => sameCard(c, sr)) ? sr : randomCard(cur, ok);
   cur.postSeed.river = river;
   P.board.push(river);
+  P.riverAt = P.hist.length; // где в истории солвера стоит карта ривера
   P.hist.push(cardId(river));
   const rv = cardId(river);
   for (let p = 0; p < 2; p++) P.thands[p].forEach((h, k) => { if (strCards(h).some((c) => cardId(c) === rv)) P.tw[p][k] = 0; });

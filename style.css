@@ -241,3 +241,15 @@ select {
 .coach-input textarea { flex: 1; resize: none; padding: 11px 12px; border-radius: 12px; background: #123828; border: 1px solid #1f4a36; color: #e8f1ec; font: inherit; font-size: 15px; }
 .coach-input button { width: 48px; border-radius: 12px; background: #c9a43a; color: #1a1a1a; font-size: 18px; font-weight: 700; border: none; }
 .coach-input button:disabled { opacity: .5; }
+
+/* ---------- Курс, быстрые флопы, повторение ---------- */
+#modeSel button { font-size: 13px; padding-left: 4px; padding-right: 4px; }
+.learn-bar { margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: #123828; border: 1px solid #1f4a36; }
+.learn-bar[hidden], #stackSel[hidden] { display: none; }
+.lb-title { font-size: 13px; color: #c9a43a; font-weight: 700; margin-bottom: 3px; }
+.lb-text { font-size: 12px; color: #9fc2ae; margin-bottom: 4px; }
+.lb-text.review { color: #f5c542; }
+.lb-text.up { color: #5fd38d; font-weight: 700; }
+table.weak td:first-child { text-align: left; }
+button.train { padding: 5px 8px; border-radius: 8px; background: #c9a43a; color: #1a1a1a; font-size: 11px; font-weight: 700; border: none; }
+button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10px; }
