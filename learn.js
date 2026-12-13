@@ -39,6 +39,10 @@ async function learnInit() {
   if (t) L.tags = t;
   if (c) L.course = { ...L.course, ...c };
   if (q) L.quickFilter = q;
+  if (!(await Store.get("course_v2"))) {
+    for (const lv of LEVELS) if (lv.type === "pre") delete L.course.hist[lv.id];
+    bigSave("course", L.course); Store.set("course_v2", "1");
+  }
   // Перенос старых ошибок префлопа (из статистики) в список повторения — один раз
   if (!(await Store.get("mist_migrated"))) {
     for (const stack of Object.keys(SPOTS)) for (const sp of Object.values(SPOTS[stack])) {
@@ -127,7 +131,8 @@ function learnRecord(cur, ok, info) {
   bigSave("tagst", L.tags);
 
   // Повторение: первое решение в раздаче из списка ошибок — это и есть проверка
-  if (cur.reviewId && !cur.reviewDone) {
+  const isTarget = !cur.stopAt || (cur.spot && cur.spot.id === cur.stopAt && !cur.post);
+  if (cur.reviewId && !cur.reviewDone && isTarget) {
     cur.reviewDone = true;
     const it = L.mist.find((m) => m.id === cur.reviewId);
     if (it) {
@@ -269,6 +274,16 @@ async function quickDeal() {
   startSituation(sit, { single: true });
 }
 
+// Раздача с начала до префлоп-спота: бот держит руку, с которой точно дойдёт до него; после решения — стоп
+function dealToSpot(spot, hand, cards, extra = {}) {
+  const oppRange = spot.oppSteps[spot.oppSteps.length - 1].range;
+  let botHand, botCards;
+  do { botHand = weightedPick(oppRange, combos); botCards = makeCards(botHand, cards); } while (!botCards);
+  dealPlay({ stack: spot.stack, heroPos: spot.hero, hand, cards, botHand, botCards, postSeed: null });
+  Object.assign(state.cur, { stopAt: spot.id, ...extra });
+  render();
+}
+
 // В курсе раздача всегда идёт с начала, а руки подобраны так, чтобы дойти до нужной ситуации.
 // После неё раздача останавливается (stopAt для префлопа, single для флопа).
 async function courseDeal() {
@@ -277,15 +292,9 @@ async function courseDeal() {
     const all = Object.values(SPOTS[lv.stack]);
     const spots = lv.spots ? all.filter((s) => lv.spots.includes(s.id)) : all;
     const spot = spots[Math.floor(Math.random() * spots.length)];
-    const oppRange = spot.oppSteps[spot.oppSteps.length - 1].range;
-    let hand, cards, botHand, botCards;
-    do {
-      hand = weightedPick(spot.heroRange, combos); cards = makeCards(hand);
-      botHand = weightedPick(oppRange, combos); botCards = makeCards(botHand, cards);
-    } while (!botCards);
-    dealPlay({ stack: lv.stack, heroPos: spot.hero, hand, cards, botHand, botCards, postSeed: null });
-    Object.assign(state.cur, { courseLevel: i, stopAt: spot.id });
-    return render();
+    const hand = weightedPick(spot.heroRange, combos);
+    dealToSpot(spot, hand, makeCards(hand), { courseLevel: i });
+    return;
   }
   const ok = lv.diff ? (f) => lv.diff.includes(flopInfo(f).diff) : () => true;
   const sit = await randomFlopSituation(lv.kind, ok);
@@ -304,9 +313,7 @@ function reviewDeal() {
   const it = due[0], s = it.sit;
   if (s.type === "pre") {
     const spot = SPOTS[s.stack][s.spotId];
-    startSpot(spot, s.hand, s.cards);
-    state.cur.reviewId = it.id;
-    render();
+    dealToSpot(spot, s.hand, s.cards, { reviewId: it.id });
   } else startSituation(s, { single: true, reviewId: it.id });
   return true;
 }

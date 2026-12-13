@@ -17,6 +17,9 @@ cp solver-wasm/.cargo/config.toml site/source/solver-wasm/.cargo/
 cp make_ranges.js make_flops.js run_library.sh sync_app.sh publish.sh site/source/tools/
 cp postflop-solver/examples/flop_lib.rs postflop-solver/examples/hu_bench.rs site/source/tools/
 cp postflop-solver/LICENSE site/LICENSE
+# Telegram долго держит старые файлы в кэше: добавляем версию к адресам скриптов и стилей
+V=$(date +%s)
+sed -i '' -E "s/(src|href)=\"([a-z]+\.(js|css))\"/\1=\"\2?v=$V\"/g" site/index.html
 cp SOURCE.md site/source/README.md
 
 cd site
