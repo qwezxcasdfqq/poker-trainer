@@ -26,7 +26,7 @@ function bigSave(name, value) {
 const L = {
   mist: [],   // ошибки для повторения
   tags: {},   // тег -> {t, c}: точность по типам ситуаций
-  course: { level: 0, max: 0, hist: {} }, // курс: текущий и открытый уровень, последние результаты по уровням
+  course: { level: 0, max: 0, hist: {}, done: {}, tries: {} }, // курс: уровень, открытый уровень, текущая попытка по уровням, пройденные, номер попытки
   quickFilter: "ALL",
 };
 const MIN = 60e3, DAY = 864e5;
@@ -38,10 +38,21 @@ async function learnInit() {
   if (Array.isArray(m)) L.mist = m;
   if (t) L.tags = t;
   if (c) L.course = { ...L.course, ...c };
+  L.course.done = L.course.done || {}; L.course.tries = L.course.tries || {};
   if (q) L.quickFilter = q;
   if (!(await Store.get("course_v2"))) {
     for (const lv of LEVELS) if (lv.type === "pre") delete L.course.hist[lv.id];
     bigSave("course", L.course); Store.set("course_v2", "1");
+  }
+  // Переход со «скользящего окна» на попытки: пройденные уровни сохраняем, проваленные попытки начинаем заново
+  if (!(await Store.get("course_v3"))) {
+    LEVELS.forEach((lv, i) => {
+      const h = L.course.hist[lv.id] || "", c = [...h].filter((x) => x === "1").length;
+      if (h.length >= 30 && c / h.length >= lv.acc) { L.course.done[lv.id] = true; L.course.hist[lv.id] = ""; }
+      else if (h.length - c > allowedErrors(lv)) L.course.hist[lv.id] = "";
+      if (L.course.done[lv.id] && i >= L.course.max && i < LEVELS.length - 1) L.course.max = i + 1;
+    });
+    bigSave("course", L.course); Store.set("course_v3", "1");
   }
   // Перенос старых ошибок префлопа (из статистики) в список повторения — один раз
   if (!(await Store.get("mist_migrated"))) {
@@ -158,13 +169,23 @@ function learnRecord(cur, ok, info) {
 
   // Курс: результат идёт в текущий уровень, если раздача из курса
   if (cur.courseLevel !== undefined && courseCounts(cur)) {
-    const lv = LEVELS[cur.courseLevel], h = (L.course.hist[lv.id] || "") + (ok ? "1" : "0");
-    L.course.hist[lv.id] = h.slice(-lv.need);
-    const st = levelStat(cur.courseLevel);
-    if (st.passed && cur.courseLevel === L.course.max && L.course.max < LEVELS.length - 1) {
-      L.course.max++;
-      cur.levelUp = true;
-    }
+    // Попытка: нужно сделать lv.need решений, допустив не больше allowedErrors ошибок.
+    // Лишняя ошибка — попытка не засчитана, начинается новая. После прохождения уровень можно продолжать для практики.
+    const i = cur.courseLevel, lv = LEVELS[i];
+    const h = (L.course.hist[lv.id] || "") + (ok ? "1" : "0");
+    const errs = [...h].filter((x) => x === "0").length;
+    cur.attemptFailed = null;
+    if (!L.course.done[lv.id] && errs > allowedErrors(lv)) {
+      cur.attemptFailed = { n: h.length, errs };
+      L.course.hist[lv.id] = "";
+      L.course.tries[lv.id] = (L.course.tries[lv.id] || 1) + 1;
+    } else if (!L.course.done[lv.id] && h.length >= lv.need) {
+      L.course.done[lv.id] = true;
+      L.course.hist[lv.id] = "";
+      const unlock = i >= L.course.max && L.course.max < LEVELS.length - 1;
+      if (unlock) { L.course.max = i + 1; L.course.level = i + 1; } // курс сам переходит на следующий уровень
+      cur.levelUp = unlock ? LEVELS[i + 1].title : true;
+    } else L.course.hist[lv.id] = L.course.done[lv.id] ? h.slice(-lv.need) : h;
     bigSave("course", L.course);
   }
 }
@@ -173,17 +194,17 @@ const dueItems = () => L.mist.filter((m) => m.due <= Date.now());
 
 // ===== Курс =====
 const LEVELS = [
-  { id: "p1", title: "Префлоп: открытие с баттона (SB)", type: "pre", stack: 100, spots: ["SB_OPEN"], need: 30, acc: 0.9 },
-  { id: "p2", title: "Префлоп: BB против рейза", type: "pre", stack: 100, spots: ["BB_VS_RAISE"], need: 30, acc: 0.9 },
-  { id: "p3", title: "Префлоп: 3-беты, 4-беты и олл-ины", type: "pre", stack: 100, spots: ["SB_VS_3BET", "BB_VS_4BET", "SB_VS_5BET"], need: 30, acc: 0.9 },
-  { id: "f1", title: "Флоп: сухие борды (радуга, старшие карты)", type: "flop", kind: "srp", diff: ["easy"], need: 30, acc: 0.85 },
-  { id: "f2", title: "Флоп: борды с одним усложнением (две масти, пара, связность или средние карты)", type: "flop", kind: "srp", diff: ["medium"], need: 30, acc: 0.85 },
-  { id: "f3", title: "Флоп: сложные борды (одномастные, несколько усложнений)", type: "flop", kind: "srp", diff: ["hard"], need: 30, acc: 0.8 },
-  { id: "f4", title: "Флоп: 3-бет банк", type: "flop", kind: "3bp", diff: ["easy", "medium", "hard"], need: 30, acc: 0.8 },
-  { id: "t1", title: "Тёрн и ривер: доигрываем раздачу с флопа", type: "post", kind: "srp", need: 25, acc: 0.8 },
-  { id: "t2", title: "Тёрн и ривер в 3-бет банке", type: "post", kind: "3bp", need: 25, acc: 0.8 },
-  { id: "s40", title: "Префлоп 40bb", type: "pre", stack: 40, spots: null, need: 30, acc: 0.9 },
-  { id: "s20", title: "Префлоп 20bb", type: "pre", stack: 20, spots: null, need: 30, acc: 0.9 },
+  { id: "p1", title: "Префлоп: открытие с баттона (SB)", type: "pre", stack: 100, spots: ["SB_OPEN"], need: 50, acc: 0.9 },
+  { id: "p2", title: "Префлоп: BB против рейза", type: "pre", stack: 100, spots: ["BB_VS_RAISE"], need: 50, acc: 0.9 },
+  { id: "p3", title: "Префлоп: 3-беты, 4-беты и олл-ины", type: "pre", stack: 100, spots: ["SB_VS_3BET", "BB_VS_4BET", "SB_VS_5BET"], need: 50, acc: 0.9 },
+  { id: "f1", title: "Флоп: сухие борды (радуга, старшие карты)", type: "flop", kind: "srp", diff: ["easy"], need: 50, acc: 0.85 },
+  { id: "f2", title: "Флоп: борды с одним усложнением (две масти, пара, связность или средние карты)", type: "flop", kind: "srp", diff: ["medium"], need: 50, acc: 0.85 },
+  { id: "f3", title: "Флоп: сложные борды (одномастные, несколько усложнений)", type: "flop", kind: "srp", diff: ["hard"], need: 50, acc: 0.8 },
+  { id: "f4", title: "Флоп: 3-бет банк", type: "flop", kind: "3bp", diff: ["easy", "medium", "hard"], need: 50, acc: 0.8 },
+  { id: "t1", title: "Тёрн и ривер: доигрываем раздачу с флопа", type: "post", kind: "srp", need: 50, acc: 0.8 },
+  { id: "t2", title: "Тёрн и ривер в 3-бет банке", type: "post", kind: "3bp", need: 50, acc: 0.8 },
+  { id: "s40", title: "Префлоп 40bb", type: "pre", stack: 40, spots: null, need: 50, acc: 0.9 },
+  { id: "s20", title: "Префлоп 20bb", type: "pre", stack: 20, spots: null, need: 50, acc: 0.9 },
 ];
 // В уровне «тёрн и ривер» засчитываются только решения на тёрне и ривере
 function courseCounts(cur) {
@@ -192,10 +213,13 @@ function courseCounts(cur) {
   if (lv.type === "flop") return !!cur.post;
   return !cur.post && cur.spot && cur.spot.id === cur.stopAt;
 }
+// Сколько ошибок можно допустить за попытку (например, 90% из 50 — 5 ошибок)
+const allowedErrors = (lv) => Math.floor(lv.need * (1 - lv.acc) + 1e-9);
 function levelStat(i) {
   const lv = LEVELS[i], h = L.course.hist[lv.id] || "";
   const c = [...h].filter((x) => x === "1").length;
-  return { n: h.length, c, acc: h.length ? c / h.length : 0, passed: h.length >= lv.need && c / h.length >= lv.acc };
+  return { n: h.length, c, errs: h.length - c, allow: allowedErrors(lv), acc: h.length ? c / h.length : 0,
+    passed: !!L.course.done[lv.id], tries: L.course.tries[lv.id] || 1 };
 }
 
 // ===== Раздачи =====
@@ -350,14 +374,18 @@ function renderLearnBar() {
   let html = "";
   if (state.mode === "learn") {
     const i = Math.min(L.course.level, L.course.max), lv = LEVELS[i], st = levelStat(i);
-    const pct = Math.round(st.acc * 100), fill = Math.min(1, st.n / lv.need) * 100;
+    const fill = Math.min(1, st.n / lv.need) * 100;
+    const color = st.errs >= st.allow ? "#e05a3a" : st.errs >= st.allow / 2 ? "#e8892b" : "#c9a43a";
     html += `<div class="lb-title">Уровень ${i + 1} из ${LEVELS.length}: ${lv.title}</div>
-      <div class="lb-text">${st.passed ? "✅ Уровень пройден" : `Решений: ${st.n}/${lv.need} · точность ${st.n ? pct + "%" : "—"} (нужно ${Math.round(lv.acc * 100)}%)`}${lv.type === "post" ? " · считаются тёрн и ривер" : ""}</div>
-      <div class="fp-bar"><div style="width:${fill}%;background:${st.n >= lv.need ? (st.passed ? "#2e9e5b" : "#e05a3a") : "#c9a43a"}"></div></div>`;
+      <div class="lb-text">${st.passed
+        ? `✅ Уровень пройден — можно тренироваться дальше или выбрать следующий уровень в меню${st.n ? ` · последние ${st.n}: верно ${st.c}` : ""}`
+        : `Попытка ${st.tries} · решений ${st.n} из ${lv.need} · ошибок ${st.errs} из ${st.allow} допустимых`}${lv.type === "post" ? " · считаются тёрн и ривер" : ""}</div>
+      ${st.passed ? "" : `<div class="fp-bar"><div style="width:${fill}%;background:${color}"></div></div>`}`;
+    if (cur && cur.attemptFailed) html += `<div class="lb-text fail">❌ Ошибок стало больше ${st.allow} — попытка не засчитана (было ${cur.attemptFailed.n} решений). Начинаем новую попытку.</div>`;
   }
   if (state.mode === "quick") html += `<div class="lb-text">⚡ ${quickSpec(L.quickFilter).title} · одно решение на флопе</div>`;
   if (cur && cur.reviewId) html += `<div class="lb-text review">🔁 Повторение ошибки${cur.reviewDone ? "" : " — реши заново"}</div>`;
-  if (cur && cur.levelUp) html += `<div class="lb-text up">🎉 Уровень пройден! Открыт следующий: ${LEVELS[L.course.max].title}</div>`;
+  if (cur && cur.levelUp) html += `<div class="lb-text up">🎉 Уровень пройден!${cur.levelUp !== true ? ` Следующая раздача — уже из нового уровня: ${cur.levelUp}.` : ""}</div>`;
   box.innerHTML = html;
   box.hidden = !html;
 }
