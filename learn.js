@@ -183,8 +183,9 @@ const LEVELS = [
 // В уровне «тёрн и ривер» засчитываются только решения на тёрне и ривере
 function courseCounts(cur) {
   const lv = LEVELS[cur.courseLevel];
-  if (lv.type === "post") return cur.post && cur.post.street !== "flop";
-  return true;
+  if (lv.type === "post") return !!cur.post && cur.post.street !== "flop";
+  if (lv.type === "flop") return !!cur.post;
+  return !cur.post && cur.spot && cur.spot.id === cur.stopAt;
 }
 function levelStat(i) {
   const lv = LEVELS[i], h = L.course.hist[lv.id] || "";
@@ -268,21 +269,31 @@ async function quickDeal() {
   startSituation(sit, { single: true });
 }
 
+// В курсе раздача всегда идёт с начала, а руки подобраны так, чтобы дойти до нужной ситуации.
+// После неё раздача останавливается (stopAt для префлопа, single для флопа).
 async function courseDeal() {
   const i = Math.min(L.course.level, L.course.max), lv = LEVELS[i];
   if (lv.type === "pre") {
     const all = Object.values(SPOTS[lv.stack]);
     const spots = lv.spots ? all.filter((s) => lv.spots.includes(s.id)) : all;
     const spot = spots[Math.floor(Math.random() * spots.length)];
-    const hand = weightedPick(spot.heroRange, combos);
-    startSpot(spot, hand, makeCards(hand));
-    state.cur.courseLevel = i;
+    const oppRange = spot.oppSteps[spot.oppSteps.length - 1].range;
+    let hand, cards, botHand, botCards;
+    do {
+      hand = weightedPick(spot.heroRange, combos); cards = makeCards(hand);
+      botHand = weightedPick(oppRange, combos); botCards = makeCards(botHand, cards);
+    } while (!botCards);
+    dealPlay({ stack: lv.stack, heroPos: spot.hero, hand, cards, botHand, botCards, postSeed: null });
+    Object.assign(state.cur, { courseLevel: i, stopAt: spot.id });
     return render();
   }
   const ok = lv.diff ? (f) => lv.diff.includes(flopInfo(f).diff) : () => true;
   const sit = await randomFlopSituation(lv.kind, ok);
   if (!sit) return toast("Флопы ещё не загрузились");
-  startSituation(sit, { single: lv.type === "flop", courseLevel: i });
+  dealPlay({ stack: 100, heroPos: sit.heroPos, hand: sit.hand, cards: sit.cards, botHand: sit.botHand, botCards: sit.botCards,
+    postSeed: { kind: sit.kind, flop: sit.flop, perm: sit.perm, turn: null, river: null, rolls: [] } });
+  Object.assign(state.cur, { courseLevel: i, single: lv.type === "flop" });
+  render();
 }
 
 function reviewDeal() {

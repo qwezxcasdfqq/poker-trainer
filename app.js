@@ -300,7 +300,11 @@ function deal(replay = false) {
   clearTimeout(botTimer);
   const prev = replay && state.cur ? state.cur : null;
   if (!prev) postAbort();
-  if (prev && prev.mode === "play") return dealPlay(prev);
+  if (prev && prev.mode === "play") {
+    dealPlay(prev);
+    Object.assign(state.cur, { stopAt: prev.stopAt, single: prev.single }); // переигровка курса — тоже до той же ситуации
+    return render();
+  }
   if (prev && prev.mode === "spot") return startSpot(prev.startSpot, prev.hand, prev.cards, prev);
   if (prev && prev.mode === "sit") return startSituation(prev.sit, { single: prev.single, courseLevel: prev.courseLevel });
   if (learnDeal()) return;
@@ -464,6 +468,14 @@ function answer(action) {
   saveStat(sp.stack, sp.id);
   learnRecord(cur, ok, { chosen: ACTIONS[action].name, best: ACTIONS[correct].name, f: ok ? 1 : 0, title: sp.title });
   if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(ok ? "success" : "error");
+
+  if (cur.stopAt === sp.id) {
+    // Курс: тренируемая ситуация сыграна — дальше раздачу не ведём
+    cur.log.push({ who: "hero", pos: cur.heroPos, label: labelOf(sp, action) });
+    cur.endText = ok ? `Верно: «${ACTIONS[correct].name}» в споте «${sp.title}»` : `Ошибка в споте «${sp.title}»`;
+    cur.phase = "done"; cur.revealed = true; cur.sel = cur.decisions.length - 1;
+    return render();
+  }
 
   if (!ok) {
     // Ошибка — раздача останавливается
