@@ -229,6 +229,7 @@ const state = {
   spotFilter: "ALL",
   showOpp: false,
   showMe: false,
+  showBk: false,
   weakMode: false,
   oppStep: 0,
   oppStepsLen: 0,
@@ -249,7 +250,7 @@ function saveStat(stack, id) {
 }
 function saveSettings() {
   Store.set("settings2", JSON.stringify({
-    stack: state.stack, mode: state.mode, playPos: state.playPos, spotFilter: state.spotFilter, showOpp: state.showOpp, showMe: state.showMe, weakMode: state.weakMode,
+    stack: state.stack, mode: state.mode, playPos: state.playPos, spotFilter: state.spotFilter, showOpp: state.showOpp, showMe: state.showMe, showBk: state.showBk, weakMode: state.weakMode,
   }));
 }
 
@@ -715,6 +716,7 @@ function renderControls() {
   }
   $("#oppBtn").classList.toggle("on", state.showOpp);
   $("#myBtn").classList.toggle("on", state.showMe);
+  $("#bkBtn").classList.toggle("on", state.showBk);
   $("#weakBtn").classList.toggle("on", state.weakMode);
   $("#weakBtn").textContent = weakLabel();
 }
@@ -825,7 +827,7 @@ function renderRangePanel(pn) {
     </div>`;
 }
 
-function renderOppRange() { renderRangePanel(PANELS.me); renderRangePanel(PANELS.opp); }
+function renderOppRange() { renderRangePanel(PANELS.me); renderBuckets(); renderRangePanel(PANELS.opp); }
 
 function stopPlay(pn) {
   for (const p of pn ? [pn] : Object.values(PANELS)) { clearInterval(p.timer); p.timer = null; }
@@ -914,6 +916,7 @@ function bind() {
   };
   $("#oppBtn").onclick = () => { state.showOpp = !state.showOpp; saveSettings(); render(); };
   $("#myBtn").onclick = () => { state.showMe = !state.showMe; saveSettings(); render(); };
+  $("#bkBtn").onclick = () => { state.showBk = !state.showBk; saveSettings(); render(); };
   $("#weakBtn").onclick = () => {
     state.weakMode = !state.weakMode; saveSettings();
     toast(state.weakMode ? "Повторение: раздаю ситуации, где ты ошибался" : "Обычный режим");

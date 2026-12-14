@@ -268,3 +268,14 @@ button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10
 .fav-btns { display: flex; gap: 6px; }
 .fav-btns button { flex: 2; padding: 8px 6px; border-radius: 10px; background: #0d2b1f; border: 1px solid #2e6b4f; color: #e8f1ec; font-size: 13px; }
 .fav-btns button.del { flex: 0 0 auto; padding: 8px 12px; color: #ff8a7a; border-color: #6b2e2e; }
+
+/* ---------- 3 корзины ---------- */
+.bk-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin: 4px 0 10px; }
+.bk-bar i { display: block; height: 100%; }
+.bk-row { margin-bottom: 8px; font-size: 14px; }
+.bk-dot { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.bk-note { font-size: 12px; color: #9fc2ae; margin: 2px 0 0 17px; line-height: 1.4; }
+.bk-sub { font-size: 13px; color: #e9f2ec; margin: 12px 0 6px; padding-top: 10px; border-top: 1px solid #1f4a36; }
+.bk-act { font-size: 13px; font-weight: 600; color: #e8892b; margin: 8px 0 3px; }
+.bk-resp { font-size: 13px; margin: 2px 0; }
+.bk-total { color: #c9e3d4; }
