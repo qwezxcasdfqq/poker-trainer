@@ -228,7 +228,7 @@ select {
 .coach > * { width: 100%; max-width: 620px; margin-left: auto; margin-right: auto; }
 .coach-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 0 10px; }
 .coach-hint { color: #9fc2ae; font-size: 14px; text-align: center; margin: 20px 10px; }
-.msg { padding: 10px 12px; border-radius: 14px; font-size: 14px; line-height: 1.45; max-width: 92%; }
+.msg { -webkit-user-select: text; user-select: text; padding: 10px 12px; border-radius: 14px; font-size: 14px; line-height: 1.45; max-width: 92%; }
 .msg p { margin: 0 0 6px; } .msg p:last-child { margin-bottom: 0; }
 .msg ul { margin: 4px 0 6px; padding-left: 20px; } .msg li { margin-bottom: 3px; }
 .msg.me { align-self: flex-end; background: #c9a43a; color: #1a1a1a; white-space: pre-wrap; }
