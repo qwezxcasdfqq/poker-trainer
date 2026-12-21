@@ -392,7 +392,7 @@ function dealPlay(prev = null) {
 function goTo(spot, first = false) {
   const cur = state.cur;
   if (spot.hero === cur.heroPos) {
-    cur.spot = spot; cur.phase = "hero"; cur.answered = null;
+    cur.spot = spot; cur.phase = "hero"; cur.turnAt = Date.now(); cur.answered = null;
     render();
   } else {
     cur.phase = "bot";
@@ -978,6 +978,8 @@ function confirmReset() {
   initCoach();
   await learnInit();
   initFav(); await favInit();
+  syncStats();
+  document.addEventListener("visibilitychange", () => { if (document.hidden && DLOG.list.length) syncStats(); });
   bind();
   deal();
 })();

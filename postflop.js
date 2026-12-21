@@ -247,7 +247,7 @@ async function postNext() {
     if (ai >= 0 && ai < node.a.length) return postApply(ai, pos === cur.heroPos ? "hero" : "bot", true);
   }
   if (pos === cur.heroPos) {
-    cur.phase = "hero"; cur.answered = null;
+    cur.phase = "hero"; cur.answered = null; cur.turnAt = Date.now();
     render();
   } else {
     cur.phase = "bot";
@@ -304,6 +304,7 @@ function answerPost(ai) {
     freqs: node.a.map((a, i) => ({ code: a, label: postLabel(a, P), color: postColor(a, node.a), f: f[i] })),
     grid: postGridHTML(node, P),
     rangeMix: rangeMixOf(node, P),
+    facts: decisionFacts(cur),
   });
   state.session.t++;
   if (ok) state.session.c++;

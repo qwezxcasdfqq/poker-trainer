@@ -279,3 +279,12 @@ button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10
 .bk-act { font-size: 13px; font-weight: 600; color: #e8892b; margin: 8px 0 3px; }
 .bk-resp { font-size: 13px; margin: 2px 0; }
 .bk-total { color: #c9e3d4; }
+
+/* ---------- История чатов и отметки об ошибках ---------- */
+.fav-tabs { margin-bottom: 12px; }
+.only-bad { display: flex; gap: 8px; align-items: center; font-size: 13px; color: #9fc2ae; margin-bottom: 10px; }
+.coach-fact { font-size: 12px; line-height: 1.4; color: #c9e3d4; background: #0f3123; border-left: 3px solid #c9a43a; border-radius: 6px; padding: 8px 10px; }
+.msg-rep { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: -4px; font-size: 12px; color: #f5c542; }
+.msg-rep button { background: none; border: none; color: #8fb3a0; font-size: 12px; padding: 6px 4px; }
+.msg-rep.pick button { background: #123828; border: 1px solid #6b2e2e; border-radius: 14px; color: #f1d4d4; padding: 7px 10px; }
+.row.small { flex-wrap: wrap; }

@@ -140,6 +140,7 @@ function learnRecord(cur, ok, info) {
     s.t++; if (ok) s.c++;
   }
   bigSave("tagst", L.tags);
+  logDecision(cur, ok, info);
 
   // Повторение: первое решение в раздаче из списка ошибок — это и есть проверка
   const isTarget = !cur.stopAt || (cur.spot && cur.spot.id === cur.stopAt && !cur.post);
@@ -477,7 +478,35 @@ function mistakesContext() {
   }
   return L2.join("\n");
 }
+const MIST_QUICK = ["Найди 3–5 главных закономерностей в моих ошибках", "Какие правила мне выучить в первую очередь?", "Составь план тренировок на неделю"];
 function openMistakesCoach() {
   closeStats();
-  openCoachWith("mistakes", mistakesContext(), ["Найди 3–5 главных закономерностей в моих ошибках", "Какие правила мне выучить в первую очередь?", "Составь план тренировок на неделю"]);
+  const day = new Date();
+  openCoachWith({ id: "mist-" + day.toISOString().slice(0, 10), t: Date.now(), title: `Разбор моих ошибок · ${favDate(day)}`, ok: true, end: "", seed: null }, mistakesContext(), MIST_QUICK);
+}
+
+// ===== Журнал решений: отправляется в наше хранилище, чтобы анализировать, как идёт обучение =====
+const DLOG = { list: [], busy: false, statsAt: 0 };
+try { DLOG.list = JSON.parse(localStorage.getItem("dlog") || "[]"); } catch { /* пусто */ }
+const saveDlog = () => { try { localStorage.setItem("dlog", JSON.stringify(DLOG.list.slice(-500))); } catch { /* не страшно */ } };
+function logDecision(cur, ok, info) {
+  const now = Date.now();
+  DLOG.list.push({ id: newChatId(), t: now, ok, title: info.title, hand: cur.hand, pos: cur.heroPos, cards: cur.cards.map((c) => c.join("")).join(""),
+    board: cur.post ? cur.post.board.map((c) => c.join("")).join("") : "", chosen: info.chosen, best: info.best, f: info.f, tags: decisionTags(cur),
+    mode: state.mode, level: cur.courseLevel === undefined ? null : LEVELS[cur.courseLevel].id, review: !!cur.reviewId,
+    hint: state.showMe, buckets: state.showBk, opp: state.showOpp, sec: cur.turnAt ? Math.round((now - cur.turnAt) / 1000) : null });
+  saveDlog();
+  if (DLOG.list.length >= 10) syncStats();
+}
+async function syncStats() {
+  if (!(tg && tg.initData) || DLOG.busy) return;
+  DLOG.busy = true;
+  const log = DLOG.list.slice(0, 200), withStats = Date.now() - DLOG.statsAt > 10 * MIN;
+  try {
+    await serverCall("sync", { log, stats: withStats ? { tags: L.tags, mist: L.mist, course: L.course, pre: state.stats, fav: FAV.list.length, seen: { srp: POST.seen.srp.size, "3bp": POST.seen["3bp"].size } } : null });
+    if (withStats) DLOG.statsAt = Date.now();
+    const sent = new Set(log.map((d) => d.id));
+    DLOG.list = DLOG.list.filter((d) => !sent.has(d.id)); saveDlog();
+  } catch (e) { console.warn("sync", e); }
+  DLOG.busy = false;
 }
