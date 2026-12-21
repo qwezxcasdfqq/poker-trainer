@@ -641,6 +641,7 @@ function renderFeedback() {
   if (done) {
     const allOk = cur.decisions.every((d) => d.ok);
     html += `<div class="verdict ${allOk ? "ok" : "bad"}">${allOk ? "✅" : "❌"} ${cur.endText}</div>`;
+    html += ruleCardHTML(cur);
     html += `<div class="done-btns"><button id="replayBtn" class="replay">↺ Сыграть заново</button><button id="nextBtn" class="next">${cur.single ? "Следующее решение →" : "Следующая раздача →"}</button></div>`;
     html += `<div class="done-btns"><button id="coachBtn" class="coach-btn">🤖 Разбор с ИИ-тренером</button><button id="favAdd" class="fav-btn${cur.favId ? " on" : ""}">${cur.favId ? "★ В избранном" : "☆ В избранное"}</button></div>`;
   }
@@ -873,7 +874,7 @@ function renderStats() {
         `<div class="mis"><b>${x.h}</b><span>${x.sp.title} · ${x.stack}bb</span><span class="cnt">×${x.n}</span><span class="ans" style="color:${ACTIONS[x.sp.strat[x.h]].color}">${ACTIONS[x.sp.strat[x.h]].name}</span></div>`).join("")}</div>
        <p class="hint">Ошибка уходит из списка, когда ответишь на эту руку правильно столько же раз.</p>`
     : `<p class="hint">Пока ошибок нет.</p>`);
-  html = `<button class="coach-btn" id="mistCoachBtn">🤖 Разбор моих ошибок с ИИ-тренером</button>` + mistListHTML() + weakMapHTML() + html;
+  html = `<button class="coach-btn" id="mistCoachBtn">🤖 Разбор моих ошибок с ИИ-тренером</button>` + rulesListHTML() + mistListHTML() + weakMapHTML() + html;
   $("#statsBody").innerHTML = html;
 }
 
@@ -929,7 +930,7 @@ function bind() {
     if (!confirmReset()) return;
     for (const k of Object.keys(state.stats)) Store.remove("st_" + k);
     state.stats = {}; state.session = { c: 0, t: 0 };
-    L.tags = {}; L.mist = []; bigSave("tagst", L.tags); saveMist();
+    L.tags = {}; L.mist = []; L.rules = {}; bigSave("tagst", L.tags); bigSave("rulest", L.rules); saveMist();
     renderStats(); render();
   };
   $("#actions").onclick = (e) => {
@@ -977,6 +978,7 @@ function confirmReset() {
   await Promise.all([loadAll(), postInit()]);
   initCoach();
   await learnInit();
+  await rulesInit();
   initFav(); await favInit();
   syncStats();
   document.addEventListener("visibilitychange", () => { if (document.hidden && DLOG.list.length) syncStats(); });

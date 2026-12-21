@@ -71,6 +71,8 @@ function coachContext(cur) {
       L.push(`${k + 1}. Префлоп, спот «${sp.title}». С рукой ${cur.hand} солвер играет «${ACTIONS[d.correct].name}». Герой выбрал «${ACTIONS[d.chosen].name}» — ${d.ok ? "верно" : "ошибка"}. Весь диапазон героя в этом споте: ${mixTxt}.`);
     }
   });
+  const wrong = cur.decisions.find((d) => !d.ok);
+  if (wrong && wrong.rule) L.push("", `Правило, которое приложение уже показало ученику: ${[wrong.rule.title, wrong.rule.text, wrong.rule.more].filter(Boolean).join(". ")}`);
   if (cur.endText) L.push("", `Итог: ${cur.endText}`);
   return L.join("\n");
 }

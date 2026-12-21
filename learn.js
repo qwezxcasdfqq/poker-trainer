@@ -141,6 +141,7 @@ function learnRecord(cur, ok, info) {
   }
   bigSave("tagst", L.tags);
   logDecision(cur, ok, info);
+  ruleRecord(cur, ok);
 
   // Повторение: первое решение в раздаче из списка ошибок — это и есть проверка
   const isTarget = !cur.stopAt || (cur.spot && cur.spot.id === cur.stopAt && !cur.post);
@@ -238,7 +239,7 @@ function startSituation(sit, opts = {}) {
     revealed: false, endText: "", postTried: true,
     postSeed: { kind: sit.kind, flop: sit.flop, perm: sit.perm, turn: sit.turn || null, river: sit.river || null, rolls: [] },
     script: { flop: (sit.flopPath || []).slice(), hist: (sit.hist || []).slice() },
-    single: !!opts.single, reviewId: opts.reviewId, courseLevel: opts.courseLevel,
+    single: !!opts.single, reviewId: opts.reviewId, courseLevel: opts.courseLevel, ruleId: opts.ruleId,
   };
   for (const [id, act] of PRE_PATH[sit.kind]) {
     const ref = SPOTS[stack][id], label = labelOf(ref, act), amt = amountOf(label);
@@ -253,7 +254,8 @@ function startSituation(sit, opts = {}) {
 }
 
 // Случайная ситуация на флопе: флоп по фильтру, рука героя и бота из диапазонов солвера
-async function randomFlopSituation(kind, flopOk, heroPos) {
+// heroOk(lib, номер руки, карты, борд) — какие руки героя подходят
+async function randomFlopSituation(kind, flopOk, heroPos, heroOk = null) {
   const list = (POST.index && POST.index[kind]) || [];
   const fresh = list.filter((f) => flopOk(f) && !POST.seen[kind].has(f));
   const pool = fresh.length ? fresh : list.filter(flopOk);
@@ -266,7 +268,9 @@ async function randomFlopSituation(kind, flopOk, heroPos) {
   const hp = pOfPos(pos);
   const map = (h) => strCards(h).map(([r, s]) => [r, perm[s]]);
   const board = strCards(flop).map(([r, s]) => [r, perm[s]]);
-  const heroCombo = map(lib.hands[hp][Math.floor(Math.random() * lib.hands[hp].length)]);
+  let mine = lib.hands[hp];
+  if (heroOk) { const fit = mine.filter((h, k) => heroOk(lib, k, strCards(h), strCards(flop))); if (fit.length) mine = fit; }
+  const heroCombo = map(mine[Math.floor(Math.random() * mine.length)]);
   const bots = lib.hands[1 - hp].map(map).filter((c) => !c.some((x) => heroCombo.some((y) => sameCard(x, y)) || board.some((y) => sameCard(x, y))));
   const botCombo = bots[Math.floor(Math.random() * bots.length)];
   const cls = (cs) => classOf(cs.map((c) => c.join("")).join(""));
@@ -293,6 +297,7 @@ function quickSpec(filter) {
 }
 
 async function quickDeal() {
+  if (isRuleFilter(L.quickFilter)) return ruleDeal();
   const spec = quickSpec(L.quickFilter);
   const sit = await randomFlopSituation(spec.kind, spec.ok, spec.pos);
   if (!sit) { toast("Нет подходящих флопов"); L.quickFilter = "ALL"; return quickDeal(); }
@@ -384,7 +389,8 @@ function renderLearnBar() {
       ${st.passed ? "" : `<div class="fp-bar"><div style="width:${fill}%;background:${color}"></div></div>`}`;
     if (cur && cur.attemptFailed) html += `<div class="lb-text fail">❌ Ошибок стало больше ${st.allow} — попытка не засчитана (было ${cur.attemptFailed.n} решений). Начинаем новую попытку.</div>`;
   }
-  if (state.mode === "quick") html += `<div class="lb-text">⚡ ${quickSpec(L.quickFilter).title} · одно решение на флопе</div>`;
+  if (state.mode === "quick" && isRuleFilter(L.quickFilter)) html += ruleBarHTML(cur);
+  else if (state.mode === "quick") html += `<div class="lb-text">⚡ ${quickSpec(L.quickFilter).title} · одно решение на флопе</div>`;
   if (cur && cur.reviewId) html += `<div class="lb-text review">🔁 Повторение ошибки${cur.reviewDone ? "" : " — реши заново"}</div>`;
   if (cur && cur.levelUp) html += `<div class="lb-text up">🎉 Уровень пройден!${cur.levelUp !== true ? ` Следующая раздача — уже из нового уровня: ${cur.levelUp}.` : ""}</div>`;
   box.innerHTML = html;
@@ -405,8 +411,8 @@ function learnSelectHTML() {
     }).join("");
   }
   const opts = Object.entries(QUICK_FILTERS).map(([k, v]) => `<option value="${k}">${v.title}</option>`);
-  if (!QUICK_FILTERS[L.quickFilter]) opts.push(`<option value="${L.quickFilter}">${quickSpec(L.quickFilter).title}</option>`);
-  return opts.join("");
+  if (!QUICK_FILTERS[L.quickFilter] && !isRuleFilter(L.quickFilter)) opts.push(`<option value="${L.quickFilter}">${quickSpec(L.quickFilter).title}</option>`);
+  return ruleOptionsHTML() + `<optgroup label="Флопы">${opts.join("")}</optgroup>`;
 }
 function learnSelectValue() { return state.mode === "learn" ? String(Math.min(L.course.level, L.course.max)) : L.quickFilter; }
 function learnSelectChange(v) {
@@ -451,7 +457,9 @@ function statsClick(e) {
   const b = e.target.closest("button.train"); if (!b) return;
   if (b.dataset.review) { state.weakMode = true; saveSettings(); closeStats(); return deal(); }
   const tag = b.dataset.tag;
-  if (tag.startsWith("pre:")) {
+  if (isRuleFilter(tag)) {
+    state.mode = "quick"; L.quickFilter = tag; Store.set("qfilter", tag);
+  } else if (tag.startsWith("pre:")) {
     const [, stack, id] = tag.split(":");
     state.mode = "spot"; state.stack = +stack; state.spotFilter = id;
   } else {
@@ -503,7 +511,7 @@ async function syncStats() {
   DLOG.busy = true;
   const log = DLOG.list.slice(0, 200), withStats = Date.now() - DLOG.statsAt > 10 * MIN;
   try {
-    await serverCall("sync", { log, stats: withStats ? { tags: L.tags, mist: L.mist, course: L.course, pre: state.stats, fav: FAV.list.length, seen: { srp: POST.seen.srp.size, "3bp": POST.seen["3bp"].size } } : null });
+    await serverCall("sync", { log, stats: withStats ? { tags: L.tags, mist: L.mist, rules: L.rules, course: L.course, pre: state.stats, fav: FAV.list.length, seen: { srp: POST.seen.srp.size, "3bp": POST.seen["3bp"].size } } : null });
     if (withStats) DLOG.statsAt = Date.now();
     const sent = new Set(log.map((d) => d.id));
     DLOG.list = DLOG.list.filter((d) => !sent.has(d.id)); saveDlog();
