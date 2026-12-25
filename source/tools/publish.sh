@@ -3,7 +3,7 @@
 # Запуск: bash ~/клод/покер/publish.sh ["описание изменений"]
 set -e
 cd "$(dirname "$0")"
-GH="$(pwd)/tools/gh/gh"
+GH="$(command -v gh || echo "$(pwd)/tools/gh/gh")"
 MSG="${1:-Обновление}"
 bash sync_app.sh
 
@@ -14,12 +14,13 @@ mkdir -p site/source/solver-wasm/src site/source/solver-wasm/.cargo site/source/
 cp solver-wasm/Cargo.toml site/source/solver-wasm/
 cp solver-wasm/src/lib.rs site/source/solver-wasm/src/
 cp solver-wasm/.cargo/config.toml site/source/solver-wasm/.cargo/
-cp make_ranges.js make_flops.js run_library.sh sync_app.sh publish.sh site/source/tools/
+cp make_ranges.js make_kinds.js make_flops.js run_library.sh sync_app.sh publish.sh site/source/tools/
 cp postflop-solver/examples/flop_lib.rs postflop-solver/examples/hu_bench.rs site/source/tools/
 cp postflop-solver/LICENSE site/LICENSE
 # Telegram долго держит старые файлы в кэше: добавляем версию к адресам скриптов и стилей
 V=$(date +%s)
-sed -i '' -E "s/(src|href)=\"([a-z]+\.(js|css))\"/\1=\"\2?v=$V\"/g" site/index.html
+sed -i.bak -E "s/(src|href)=\"([a-z]+\.(js|css))\"/\1=\"\2?v=$V\"/g" site/index.html
+rm -f site/index.html.bak
 cp SOURCE.md site/source/README.md
 
 cd site

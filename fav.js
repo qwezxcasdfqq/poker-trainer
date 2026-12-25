@@ -31,8 +31,8 @@ function replaySeed(cur) {
 
 function favTitle(cur) {
   const P = cur.post;
-  const where = P ? `${P.kind === "3bp" ? "3-бет банк" : "Обычный банк"} · ${P.board.map(cardText).join(" ")}` : `Префлоп ${cur.stack}bb · ${cur.spot ? cur.spot.title : ""}`;
-  return `${cur.cards.map(cardText).join(" ")} (${cur.heroPos}) · ${where}`;
+  const where = P ? `${KINDS[P.kind].title} · ${P.board.map(cardText).join(" ")}` : `Префлоп ${cur.stack}bb · ${cur.spot ? cur.spot.title : ""}`;
+  return `${cur.cards.map(cardText).join(" ")} (${posName(cur.heroPos)}) · ${where}`;
 }
 
 function toggleFav() {
@@ -70,7 +70,7 @@ function playSeed(seed) {
   closeFav();
   stopPlay(); clearTimeout(botTimer); postAbort();
   const s = JSON.parse(JSON.stringify(seed));
-  if (s.mode === "sit") startSituation(s.sit, { single: s.single });
+  if (s.mode === "sit") startSituation(s.sit, { single: s.single, postSeed: s.single ? null : s.postSeed });
   else if (s.mode === "spot") startSpot(SPOTS[s.stack][s.startSpotId], s.hand, s.cards, s);
   else {
     dealPlay(s);

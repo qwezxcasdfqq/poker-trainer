@@ -13,10 +13,11 @@ pub struct Solver {
 impl Solver {
     /// board: "Kh7d2c" (флоп), "Kh7d2c5s" (тёрн) или "Kh7d2c5s9h" (ривер).
     /// pot, stack — в фишках (у нас 1bb = 10). sizes: "75%" или "33%, 75%"; raise: "2.5x" или "" (без рейзов).
+    /// river_sizes, river_raise — то же для ривера (на тёрне его можно упростить, чтобы считать быстрее).
     #[wasm_bindgen(constructor)]
     pub fn new(
         oop: &str, ip: &str, board: &str, pot: i32, stack: i32,
-        sizes: &str, raise: &str, compress: bool, max_mb: f64,
+        sizes: &str, raise: &str, river_sizes: &str, river_raise: &str, compress: bool, max_mb: f64,
     ) -> Result<Solver, JsError> {
         let b = board.replace(' ', "");
         if b.len() < 6 || b.len() % 2 != 0 || b.len() > 10 {
@@ -36,6 +37,7 @@ impl Solver {
             river: card(8)?,
         };
         let bs = BetSizeOptions::try_from((sizes, raise)).map_err(|e| JsError::new(&e))?;
+        let rv = BetSizeOptions::try_from((river_sizes, river_raise)).map_err(|e| JsError::new(&e))?;
         let tree_config = TreeConfig {
             initial_state: state,
             starting_pot: pot,
@@ -43,8 +45,8 @@ impl Solver {
             rake_rate: 0.0,
             rake_cap: 0.0,
             flop_bet_sizes: [bs.clone(), bs.clone()],
-            turn_bet_sizes: [bs.clone(), bs.clone()],
-            river_bet_sizes: [bs.clone(), bs],
+            turn_bet_sizes: [bs.clone(), bs],
+            river_bet_sizes: [rv.clone(), rv],
             turn_donk_sizes: None,
             river_donk_sizes: None,
             add_allin_threshold: 1.5,

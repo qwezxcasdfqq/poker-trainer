@@ -3,7 +3,34 @@
 // ============================================================
 // Игрок 0 в солвере — OOP (это BB), игрок 1 — IP (это SB/баттон).
 
-const POST = { index: null, cache: {}, worker: null, reqId: 0, pending: {}, seen: { srp: new Set(), "3bp": new Set() } };
+// Типы банков. path — префлоп-действия хедз-апа; log — готовая история для 6-max (там баттон и SB — разные игроки, SB уже сбросил).
+const KINDS = {
+  srp: { title: "Обычный банк", stack: 100, path: [["SB_OPEN", "raise"], ["BB_VS_RAISE", "call"]] },
+  "3bp": { title: "3-бет банк", stack: 100, path: [["SB_OPEN", "raise"], ["BB_VS_RAISE", "3bet"], ["SB_VS_3BET", "call"]] },
+  "4bp": { title: "4-бет банк", stack: 100, path: [["SB_OPEN", "raise"], ["BB_VS_RAISE", "3bet"], ["SB_VS_3BET", "4bet"], ["BB_VS_4BET", "call"]] },
+  "40srp": { title: "Обычный банк 40bb", stack: 40, path: [["SB_OPEN", "raise"], ["BB_VS_RAISE", "call"]] },
+  "40-3bp": { title: "3-бет банк 40bb", stack: 40, path: [["SB_OPEN", "raise"], ["BB_VS_RAISE", "3bet"], ["SB_VS_3BET", "call"]] },
+  "6srp": { title: "6-max: BTN против BB, обычный банк", stack: 100, six: true, log: [["SB", "Рейз 2.5bb"], ["BB", "Колл 2.5bb"]] },
+  "6-3bp": { title: "6-max: BTN против BB, 3-бет банк", stack: 100, six: true, log: [["SB", "Рейз 2.5bb"], ["BB", "3-бет 11bb"], ["SB", "Колл 11bb"]] },
+};
+// Какой банк получается, если этот колл закончил префлоп
+const kindAfter = (stack, spotId) => Object.keys(KINDS).find((k) => { const d = KINDS[k], l = d.path && d.path[d.path.length - 1]; return l && d.stack === stack && l[0] === spotId && l[1] === "call"; });
+// Кто последним повышал до флопа: он «ведёт» раздачу
+function preLead(kind) {
+  const d = KINDS[kind], r = d.path ? d.path.filter(([, a]) => /raise|bet/.test(a)).pop()[0] : null;
+  return d.path ? r.slice(0, 2) : d.log.filter(([, l]) => /Рейз|бет/.test(l)).pop()[0];
+}
+// Имя места: внутри приложения баттон всегда "SB", в 6-max показываем BTN
+const posName = (pos) => (pos === "SB" && state.cur && state.cur.six ? "BTN" : pos);
+
+// Размеры ставок для солвера в телефоне: [улица, рейз, ривер, рейз на ривере]. Ривер пересчитывается отдельно, поэтому на тёрне он упрощён.
+const BET_SETS = {
+  old: ["33%, 75%", "2.5x", "33%, 75%", "2.5x"], // раздачи, сохранённые до появления новых размеров
+  turn: ["33%, 75%, 125%", "2.5x", "75%", ""],
+  river: ["33%, 75%, 125%, 200%", "2.5x", "33%, 75%, 125%, 200%", "2.5x"],
+};
+
+const POST = { index: null, cache: {}, worker: null, reqId: 0, pending: {}, seen: Object.fromEntries(Object.keys(KINDS).map((k) => [k, new Set()])) };
 const RANK_UP = "23456789TJQKA", SUIT_UP = "cdhs";
 const STREET_NAME = { flop: "Флоп", turn: "Тёрн", river: "Ривер" };
 const HAND_NAME = ["Старшая карта", "Пара", "Две пары", "Сет/трипс", "Стрит", "Флеш", "Фулл-хаус", "Каре", "Стрит-флеш"];
@@ -58,14 +85,14 @@ const postAvailable = (kind) => !!(POST.index && POST.index[kind] && POST.index[
 
 async function loadLib(flop, kind) {
   const k = flop + "_" + kind;
-  if (!POST.cache[k]) POST.cache[k] = fetch(`library/${k}.json`).then((r) => r.json());
+  if (!POST.cache[k]) POST.cache[k] = fetch(`library/${k}.json?v=${POST.index.v || 1}`).then((r) => r.json());
   return POST.cache[k];
 }
 
 // ---------- Солвер в фоновом потоке ----------
 function ask(msg, onProgress) {
   if (!POST.worker) {
-    POST.worker = new Worker("solver/worker.js", { type: "module" });
+    POST.worker = new Worker(`solver/worker.js?v=${(POST.index && POST.index.v) || 1}`, { type: "module" });
     POST.worker.onmessage = (e) => {
       const m = e.data, p = POST.pending[m.id];
       if (!p) return;
@@ -198,11 +225,13 @@ async function startPostflop(kind) {
   if (idx[0] < 0 || idx[1] < 0) return false; // рука вне диапазона солвера — так не должно быть
 
   // seed — чтобы «Сыграть заново» повторило борд и прежние случайные выборы бота
-  cur.postSeed = { kind, flop, perm, turn: seed && seed.turn, river: seed && seed.river, rolls: seed ? seed.rolls : [] };
+  // rv — версия набора ставок: старые раздачи доигрываются со старыми размерами
+  const rv = seed && seed.turn ? seed.rv || 1 : 2;
+  cur.postSeed = { kind, rv, run: seed ? seed.run : null, flop, perm, turn: seed && seed.turn, river: seed && seed.river, rolls: seed ? seed.rolls : [] };
   cur.post = {
     kind, lib, hands, idx, heroP, botP, board,
     w: hands.map((list) => new Float32Array(list.length).fill(1)),
-    street: "flop", path: [], hist: [], node: null, botK: 0,
+    street: "flop", path: [], hist: [], base: 0, tree: 0, lead: preLead(kind), agg: null, node: null, botK: 0,
     steps: { SB: [], BB: [] }, // шаги диапазонов на постфлопе для панелей
     thands: null, tw: null,     // руки и веса на тёрне/ривере (порядок как в солвере)
     pot0: lib.pot, stack0: lib.stack, potStreet: lib.pot, bets: { SB: 0, BB: 0 },
@@ -215,6 +244,9 @@ async function startPostflop(kind) {
 }
 
 const cardText = ([r, s]) => (r === "T" ? "10" : r) + SUIT_SYMBOL[s];
+
+// Запрос узла тёрна или ривера: ривер посчитан отдельным деревом, его история начинается с P.base
+const nodeMsg = (P, ...next) => ({ cmd: "node", tree: P.tree, hist: [...P.hist.slice(P.base), ...next] });
 
 // ---------- Следующий узел ----------
 async function postNext() {
@@ -230,7 +262,7 @@ async function postNext() {
     node = { p: nd.p, a: nd.a, s: nd.s, scale: 100, hands: P.hands[nd.p], w: P.w[nd.p], heroIdx: P.idx[P.heroP], botIdx: P.idx[P.botP] };
   } else {
     let nd;
-    try { nd = (await ask({ cmd: "node", hist: P.hist })).node; } catch (e) { if (state.cur !== cur) return; return postFail(e); }
+    try { nd = (await ask(nodeMsg(P))).node; } catch (e) { if (state.cur !== cur) return; return postFail(e); }
     if (state.cur !== cur) return;
     if (nd.t === "end") return postEnd();
     if (nd.t === "chance") return dealRiver(BigInt(nd.mask));
@@ -272,6 +304,7 @@ function postApply(ai, who, scripted = false) {
   const label = postLabel(a, P);
   if (a === "c") P.bets[pos] = P.bets[opp];
   else if ("bra".includes(a[0])) P.bets[pos] = +a.slice(1);
+  if (isAggr(a)) P.agg = pos;
   cur.inv[pos] = P.bets[pos] / 10;
   cur.bubbles[pos] = label.replace(/ \(.*\)/, "").replace("bb", "");
   cur.log.push(scripted ? { who, pos, label, pre: true } : { who, pos, label });
@@ -279,10 +312,10 @@ function postApply(ai, who, scripted = false) {
   const street = STREET_NAME[P.street];
   const hands = P.street === "flop" ? P.hands[node.p] : P.thands[node.p];
   const w = P.street === "flop" ? P.w[node.p] : P.tw[node.p];
-  P.steps[pos].push({ type: "post", chip: `${street}: ${pos}`, title: `${street}: куда уходят руки ${pos}`, html: postGridHTML(node, P) });
+  P.steps[pos].push({ type: "post", chip: `${street}: ${posName(pos)}`, title: `${street}: куда уходят руки ${posName(pos)}`, html: postGridHTML(node, P) });
   for (let h = 0; h < w.length; h++) w[h] *= node.s[ai][h] / node.scale;
   const pct = pctW(w);
-  P.steps[pos].push({ type: "post", chip: `${shortName(a)} · ${pct}%`, title: `${pos}: ${label.replace(/ \(.*\)/, "").toLowerCase()} · ${pct}% рук`,
+  P.steps[pos].push({ type: "post", chip: `${shortName(a)} · ${pct}%`, title: `${posName(pos)}: ${label.replace(/ \(.*\)/, "").toLowerCase()} · ${pct}% рук`,
     html: rangeGridHTML(hands, w, postColor(a, node.a)) });
   if (P.street === "flop") P.path.push(a);
   else P.hist.push(ai);
@@ -298,7 +331,7 @@ function answerPost(ai) {
   const best = f.indexOf(Math.max(...f));
   const ok = f[ai] >= 0.2 || ai === best;
   cur.answered = ai;
-  const title = `${STREET_NAME[P.street]}: ${posOfP(node.p)}`;
+  const title = `${STREET_NAME[P.street]}: ${posName(posOfP(node.p))}`;
   cur.decisions.push({
     post: true, title, ok, chosen: node.a[ai], correctName: shortName(node.a[best]),
     freqs: node.a.map((a, i) => ({ code: a, label: postLabel(a, P), color: postColor(a, node.a), f: f[i] })),
@@ -306,6 +339,7 @@ function answerPost(ai) {
     rangeMix: rangeMixOf(node, P),
     facts: decisionFacts(cur),
   });
+  addThinkFacts(cur, cur.decisions[cur.decisions.length - 1]);
   state.session.t++;
   if (ok) state.session.c++;
   if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred(ok ? "success" : "error");
@@ -375,6 +409,7 @@ function rangeGridHTML(hands, w, color) {
 // ---------- Тёрн ----------
 async function startTurn(endPot) {
   const cur = state.cur, P = cur.post;
+  P.lead = P.agg; P.agg = null; // кто ставил последним на прошлой улице
   P.potStreet = endPot; P.bets = { SB: 0, BB: 0 }; cur.inv = { SB: 0, BB: 0 }; cur.bubbles = {};
   const seedTurn = cur.postSeed.turn;
   const turn = seedTurn && !usedCards(cur).some((c) => sameCard(c, seedTurn)) ? seedTurn : randomCard(cur);
@@ -401,7 +436,7 @@ async function startTurn(endPot) {
   try {
     res = await ask({
       cmd: "solve", oop: rangeStr(0), ip: rangeStr(1),
-      board: P.board.map((c) => c.join("")).join(""), pot: Math.round(endPot), stack: Math.round(stack),
+      board: P.board.map((c) => c.join("")).join(""), pot: Math.round(endPot), stack: Math.round(stack), z: cur.postSeed.rv === 2 ? BET_SETS.turn : BET_SETS.old,
     }, (pr) => {
       if (state.cur !== cur) return;
       cur.busyText = `Солвер считает тёрн и ривер… ${(pr.t / 1000).toFixed(0)} c, точность ${pr.expl.toFixed(1)}% банка`;
@@ -416,12 +451,13 @@ async function startTurn(endPot) {
     const at = new Map(P.hands[p].map((h, k) => [comboKey(strCards(h)), k]));
     return new Float32Array(res.hands[p].map((h) => { const k = at.get(comboKey(strCards(h))); return k === undefined ? 0 : P.w[p][k]; }));
   });
-  P.hist = [];
+  P.hist = []; P.base = 0; P.tree = res.tree;
   postNext();
 }
 
-function dealRiver(mask) {
+async function dealRiver(mask) {
   const cur = state.cur, P = cur.post;
+  P.lead = P.agg; P.agg = null;
   P.potStreet += P.bets.SB + P.bets.BB; P.bets = { SB: 0, BB: 0 }; cur.inv = { SB: 0, BB: 0 }; cur.bubbles = {};
   const ok = (id) => ((mask >> BigInt(id)) & 1n) === 1n;
   const sr = cur.postSeed.river;
@@ -434,12 +470,41 @@ function dealRiver(mask) {
   for (let p = 0; p < 2; p++) P.thands[p].forEach((h, k) => { if (strCards(h).some((c) => cardId(c) === rv)) P.tw[p][k] = 0; });
   P.street = "river";
   cur.log.push({ street: `Ривер ${cardText(river)} · банк ${bbOf(P.potStreet)}bb` });
+  if (cur.postSeed.rv === 2 && !(await solveRiver(cur))) return;
   postNext();
+}
+
+// Ривер считается заново по дошедшим диапазонам: это доли секунды, зато размеров ставок больше
+async function solveRiver(cur) {
+  const P = cur.post, keysOf = (l) => l.map((h) => comboKey(strCards(h)));
+  const range = (p) => {
+    const w = P.tw[p], max = Math.max(...w) || 1, own = comboKey(p === P.heroP ? cur.cards : cur.botCards), keys = keysOf(P.thands[p]);
+    return P.thands[p].map((h, k) => { const v = keys[k] === own ? Math.max(w[k] / max, 0.001) : w[k] / max; return v < 0.0005 ? null : `${h}:${Math.min(1, v).toFixed(4)}`; }).filter(Boolean).join(",");
+  };
+  cur.phase = "busy"; cur.busyText = "Солвер считает ривер…"; render();
+  let res;
+  try {
+    res = await ask({ cmd: "solve", oop: range(0), ip: range(1), board: P.board.map((c) => c.join("")).join(""),
+      pot: Math.round(P.potStreet), stack: Math.round(P.stack0 - (P.potStreet - P.pot0) / 2), z: BET_SETS.river });
+  } catch (e) { if (state.cur === cur) postFail(e); return false; }
+  if (state.cur !== cur) return false;
+  P.tw = [0, 1].map((p) => { const at = new Map(keysOf(P.thands[p]).map((x, k) => [x, P.tw[p][k]])); return new Float32Array(keysOf(res.hands[p]).map((x) => at.get(x) || 0)); });
+  P.thands = res.hands; P.tree = res.tree; P.base = P.hist.length;
+  return true;
+}
+
+// Открывает оставшиеся карты после олл-ина; при повторе раздачи выпадают те же
+function fillBoard(cur) {
+  const P = cur.post, run = cur.postSeed.run || (cur.postSeed.run = {});
+  while (P.board.length < 5) {
+    const k = P.board.length, c = run[k];
+    P.board.push(run[k] = c && !usedCards(cur).some((x) => sameCard(x, c)) ? c : randomCard(cur));
+  }
 }
 
 function runout() {
   const cur = state.cur, P = cur.post;
-  while (P.board.length < 5) P.board.push(randomCard(cur));
+  fillBoard(cur);
   cur.log.push({ street: `Доезд: ${P.board.slice(3).map(cardText).join(" ")}` });
   postEnd();
 }
@@ -451,7 +516,7 @@ function postEnd(foldedPos = null) {
   if (foldedPos) {
     cur.endText = foldedPos === cur.heroPos ? `Ты сбросил. Бот забирает банк ${pot}bb` : `Бот сбросил — ты забираешь банк ${pot}bb 💰`;
   } else {
-    while (P.board.length < 5) P.board.push(randomCard(cur));
+    fillBoard(cur);
     const h = evalHand([...cur.cards, ...P.board]), b = evalHand([...cur.botCards, ...P.board]);
     const c = cmpHand(h, b);
     const desc = `у тебя ${HAND_NAME[h[0]].toLowerCase()}, у бота ${HAND_NAME[b[0]].toLowerCase()}`;

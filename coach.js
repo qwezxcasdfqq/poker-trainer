@@ -35,7 +35,7 @@ function mdHTML(t) {
 function coachContext(cur) {
   const P = cur.post;
   const L = [];
-  L.push(`Хедз-ап, эффективные стеки ${cur.stack}bb. Ученик (герой) — ${cur.heroPos === "SB" ? "SB (баттон, ходит первым на префлопе и последним после флопа)" : "BB (большой блайнд, ходит первым после флопа)"}.`);
+  L.push(cur.six ? `Кэш 6-max, стеки ${cur.stack}bb. Все, кроме BTN и BB, сбросили. Ученик (герой) — ${posName(cur.heroPos)}. После флопа BB ходит первым, BTN последним.` : `Хедз-ап, эффективные стеки ${cur.stack}bb. Ученик (герой) — ${cur.heroPos === "SB" ? "SB (баттон, ходит первым на префлопе и последним после флопа)" : "BB (большой блайнд, ходит первым после флопа)"}.`);
   L.push(`Карты героя: ${cur.cards.map(cardWord).join(" и ")}.`);
   if (cur.revealed) L.push(`Карты бота (соперника), открылись в конце: ${cur.botCards.map(cardWord).join(" и ")}. Во время раздачи герой её не знал.`);
   if (P) {
@@ -50,7 +50,7 @@ function coachContext(cur) {
   let di = 0;
   for (const e of cur.log) {
     if (e.street) { L.push(`— ${e.street}`); continue; }
-    let s = `${e.who === "hero" ? "Герой" : "Бот"} (${e.pos}): ${e.label}`;
+    let s = `${e.who === "hero" ? "Герой" : "Бот"} (${posName(e.pos)}): ${e.label}`;
     if (e.who === "hero" && !e.pre) {
       const d = cur.decisions[di++];
       if (d) s += d.ok ? " — решение верное" : " — ОШИБКА";
@@ -119,7 +119,7 @@ async function reportMsg(i, reason) {
   }
 }
 
-const COACH_QUICK = ["Как надо было сыграть и почему?", "Объясни проще", "Какое правило запомнить?", "Задай мне похожий вопрос"];
+const COACH_QUICK = ["Разбери подробно", "Какой вопрос надо было задать себе?", "Объясни проще", "Какое правило запомнить?", "Задай мне похожий вопрос"];
 function renderCoach(keepScroll = false) {
   const box = $("#coachMsgs"), top = box.scrollTop;
   let html = "";

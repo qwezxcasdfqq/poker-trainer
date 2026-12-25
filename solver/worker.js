@@ -1,14 +1,19 @@
 // Фоновый поток: солвер тёрна и ривера (WebAssembly).
-// Сообщения: {id, cmd:"solve", oop, ip, board, pot, stack} -> прогресс {id, progress} и {id, ok, cached}
-//            {id, cmd:"node", hist:[...]}                  -> {id, node:{...}}
+// Сообщения: {id, cmd:"solve", oop, ip, board, pot, stack, z} -> прогресс {id, progress} и {id, ok, cached, tree}
+//            {id, cmd:"node", tree, hist:[...]}               -> {id, node:{...}}
+// z — размеры ставок: [улица, рейз, ривер, рейз на ривере]; tree — номер посчитанного дерева.
 // Посчитанные деревья запоминаются (до ~400 МБ), повторный запрос с теми же данными отвечает сразу.
-import init, { Solver } from "./pkg/solver_wasm.js";
-
-const ready = init();
+// Номер версии из адреса передаётся всем файлам солвера, иначе Telegram может смешать старые и новые из кэша
+const v = self.location.search;
+let Solver;
+const ready = import("./pkg/solver_wasm.js" + v).then((m) => {
+  Solver = m.Solver;
+  return m.default({ module_or_path: new URL("./pkg/solver_wasm_bg.wasm" + v, import.meta.url) });
+});
 const MAX_MB = 400;
 const MAX_SEC = 120; // дольше не считаем — берём то, что есть
-const cache = new Map(); // ключ -> { s, mem }
-let s = null;
+const cache = new Map(); // ключ -> { s, mem, tree }
+let lastTree = 0;
 
 function evict(keep) {
   let total = 0;
@@ -25,14 +30,13 @@ onmessage = async (e) => {
   try {
     await ready;
     if (m.cmd === "solve") {
-      const key = [m.oop, m.ip, m.board, m.pot, m.stack].join("|");
+      const key = [m.oop, m.ip, m.board, m.pot, m.stack, ...m.z].join("|");
       const hit = cache.get(key);
       if (hit) {
         cache.delete(key); cache.set(key, hit); // свежий — в конец очереди
-        s = hit.s;
-        return postMessage({ id: m.id, ok: true, cached: true, t: 0, mem: hit.mem, hands: JSON.parse(s.hands()) });
+        return postMessage({ id: m.id, ok: true, cached: true, t: 0, mem: hit.mem, tree: hit.tree, hands: JSON.parse(hit.s.hands()) });
       }
-      const solver = new Solver(m.oop, m.ip, m.board, m.pot, m.stack, "33%, 75%", "2.5x", false, 1500);
+      const solver = new Solver(m.oop, m.ip, m.board, m.pot, m.stack, ...m.z, false, 1500);
       const mem = solver.memory_mb();
       const target = 0.5; // % банка
       let it = 0, expl = Infinity;
@@ -45,12 +49,14 @@ onmessage = async (e) => {
         if (expl <= target || t > MAX_SEC * 1000) break;
       }
       solver.finish();
-      s = solver;
-      cache.set(key, { s, mem });
+      const tree = ++lastTree;
+      cache.set(key, { s: solver, mem, tree });
       evict(key);
-      postMessage({ id: m.id, ok: true, it, expl, t: performance.now() - t0, mem, hands: JSON.parse(s.hands()) });
+      postMessage({ id: m.id, ok: true, it, expl, t: performance.now() - t0, mem, tree, hands: JSON.parse(solver.hands()) });
     } else if (m.cmd === "node") {
-      postMessage({ id: m.id, node: JSON.parse(s.node(new Uint32Array(m.hist))) });
+      const hit = [...cache.values()].find((v) => v.tree === m.tree);
+      if (!hit) throw new Error("расчёт этой улицы уже выгружен из памяти");
+      postMessage({ id: m.id, node: JSON.parse(hit.s.node(new Uint32Array(m.hist))) });
     }
   } catch (err) {
     postMessage({ id: m.id, error: String((err && err.message) || err) });

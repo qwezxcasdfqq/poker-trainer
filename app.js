@@ -307,7 +307,7 @@ function deal(replay = false) {
     return render();
   }
   if (prev && prev.mode === "spot") return startSpot(prev.startSpot, prev.hand, prev.cards, prev);
-  if (prev && prev.mode === "sit") return startSituation(prev.sit, { single: prev.single, courseLevel: prev.courseLevel });
+  if (prev && prev.mode === "sit") return startSituation(prev.sit, { single: prev.single, courseLevel: prev.courseLevel, postSeed: prev.single ? null : prev.postSeed });
   if (learnDeal()) return;
   if (isPlay()) return dealPlay();
 
@@ -426,8 +426,7 @@ function applyAction(spot, act, who) {
 
 function finishHand(spot, act, who) {
   const cur = state.cur;
-  const postKind = cur.stack === 100 && act === "call"
-    ? ({ BB_VS_RAISE: "srp", SB_VS_3BET: "3bp" })[spot.id] : null;
+  const postKind = act === "call" ? kindAfter(cur.stack, spot.id) : null;
   if (postKind && postAvailable(postKind) && !cur.postTried) {
     cur.postTried = true;
     startPostflop(postKind).then((ok) => { if (!ok && state.cur === cur) finishHand(spot, act, who); });
@@ -536,10 +535,10 @@ function legendHTML(actionKeys, strat, filterSet) {
 function stackLeft(pos) {
   const cur = state.cur, P = cur.post;
   if (!P) return cur.stack - (cur.inv[pos] || 0);
-  return cur.stack - (P.potStreet / 2 + P.bets[pos]) / 10;
+  return (P.stack0 - (P.potStreet - P.pot0) / 2 - P.bets[pos]) / 10;
 }
 
-const posLabel = (pos) => (pos === "SB" ? "SB<small>BTN</small>" : "BB");
+const posLabel = (pos) => (pos !== "SB" ? "BB" : state.cur.six ? "BTN" : "SB<small>BTN</small>");
 
 function render() {
   renderControls();
@@ -573,7 +572,7 @@ function render() {
   $("#spotTitle").textContent = cur.mode === "play"
     ? `Раздача с начала · ${stack}bb · ты на ${heroPos}${now}`
     : cur.mode === "sit"
-      ? `${cur.sit.kind === "3bp" ? "3-бет банк" : "Обычный банк"} · ты на ${heroPos}${now}`
+      ? `${KINDS[cur.sit.kind].title} · ты на ${posName(heroPos)}${now}`
       : `Старт со спота «${cur.startSpot.title}» · ${stack}bb${cur.spot !== cur.startSpot ? now : ""}`;
 
   // Кнопки действий
@@ -617,7 +616,7 @@ function render() {
 
 function renderFlopProgress() {
   const box = $("#flopProg");
-  const p = state.stack === 100 && flopProgress();
+  const p = flopProgress();
   box.hidden = !p;
   if (!p) return;
   box.innerHTML = `<div class="fp-text">Новых флопов осталось: <b>${p.total - p.seen}</b> из ${p.total} <span class="fp-hint">· уменьшается, когда раздача доходит до флопа</span></div>` +
@@ -653,16 +652,16 @@ function renderFeedback() {
       if (e.street) {
         html += `<div class="log-row street"><span>${e.street}</span></div>`;
       } else if (e.pre) {
-        html += `<div class="log-row pre"><span class="who">${e.who === "hero" ? "Ты" : "Бот"} (${e.pos})</span><span>${e.label}</span><span class="mark">до старта</span></div>`;
+        html += `<div class="log-row pre"><span class="who">${e.who === "hero" ? "Ты" : "Бот"} (${posName(e.pos)})</span><span>${e.label}</span><span class="mark">до старта</span></div>`;
       } else if (e.who === "hero") {
         const d = cur.decisions[di];
         const idx = di++;
         const mark = d ? (d.ok ? "✅" : "❌") : "";
         const clickable = done && d;
         html += `<div class="log-row hero${clickable ? " click" : ""}${done && idx === cur.sel ? " on" : ""}" ${clickable ? `data-dec="${idx}"` : ""}>
-          <span class="who">Ты (${e.pos})</span><span>${e.label}</span><span class="mark">${mark}${d && !d.ok ? ` верно: ${d.post ? d.correctName : ACTIONS[d.correct].name}` : ""}</span></div>`;
+          <span class="who">Ты (${posName(e.pos)})</span><span>${e.label}</span><span class="mark">${mark}${d && !d.ok ? ` верно: ${d.post ? d.correctName : ACTIONS[d.correct].name}` : ""}</span></div>`;
       } else {
-        html += `<div class="log-row"><span class="who">Бот (${e.pos})</span><span>${e.label}</span><span></span></div>`;
+        html += `<div class="log-row"><span class="who">Бот (${posName(e.pos)})</span><span>${e.label}</span><span></span></div>`;
       }
     }
     html += "</div>";
@@ -759,7 +758,7 @@ function renderHint(box) {
   if (P) {
     const node = P.node;
     const f = node.a.map((_, i) => node.s[i][node.heroIdx] / node.scale);
-    html += `<div class="step-title">${STREET_NAME[P.street]}: ты (${pos}) — все руки твоего диапазона</div>` +
+    html += `<div class="step-title">${STREET_NAME[P.street]}: ты (${posName(pos)}) — все руки твоего диапазона</div>` +
       postGridHTML(node, P) +
       `<div class="freq-line">Твоя рука ${cur.hand}: ` + node.a.map((a, i) =>
         `<span><i style="background:${postColor(a, node.a)}"></i>${postLabel(a, P)} ${Math.round(f[i] * 100)}%</span>`).join("") + "</div>";
@@ -940,10 +939,11 @@ function bind() {
     const r = e.target.closest("[data-dec]"); if (!r) return;
     state.cur.sel = +r.dataset.dec; renderFeedback();
   };
+  $("#bkPanel").onclick = bucketsClick;
   $("#oppRange").onclick = (e) => panelClick(PANELS.opp, e);
   $("#myRange").onclick = (e) => panelClick(PANELS.me, e);
   document.addEventListener("keydown", (e) => {
-    if (!$("#statsScreen").hidden || !$("#coachScreen").hidden || !$("#favScreen").hidden || !state.cur) return;
+    if (!$("#statsScreen").hidden || !$("#coachScreen").hidden || !$("#favScreen").hidden || !$("#schoolScreen").hidden || !state.cur) return;
     if (state.cur.phase === "done" && (e.key === " " || e.key === "Enter")) { e.preventDefault(); deal(); return; }
     if (state.cur.phase === "done" && (e.key === "r" || e.key === "R" || e.key === "к" || e.key === "К")) { deal(true); return; }
     const n = parseInt(e.key, 10);
@@ -954,7 +954,7 @@ function bind() {
   });
   if (tg) {
     tg.MainButton && tg.MainButton.onClick(() => { if (state.cur && state.cur.phase === "done") deal(); });
-    tg.BackButton && tg.BackButton.onClick(() => { if (!$("#coachScreen").hidden) closeCoach(); else if (!$("#favScreen").hidden) closeFav(); else closeStats(); });
+    tg.BackButton && tg.BackButton.onClick(() => { if (!$("#coachScreen").hidden) closeCoach(); else if (!$("#favScreen").hidden) closeFav(); else if (!$("#schoolScreen").hidden) closeSchool(); else closeStats(); });
   }
 }
 
@@ -980,6 +980,7 @@ function confirmReset() {
   await learnInit();
   await rulesInit();
   initFav(); await favInit();
+  await initSchool();
   syncStats();
   document.addEventListener("visibilitychange", () => { if (document.hidden && DLOG.list.length) syncStats(); });
   bind();

@@ -1,6 +1,5 @@
 // ============================================================
-//  «3 корзины»: диапазон соперника делится на сильные / средние / слабые руки,
-//  и по солверу видно, что каждая корзина делает против твоей ставки
+//  Руки соперника: сильные / средние / слабые, и что каждая делает против ставки по солверу
 // ============================================================
 
 const BK = [
@@ -25,12 +24,12 @@ function straightOuts(cards) {
 }
 
 // 0 — сильная, 1 — средняя, 2 — слабая
-function bucketOf(hole, board) {
+function bucketOf(hole, board, madeOnly = false) {
   const all = [...hole, ...board];
   const c = evalHand(all)[0], bc = evalHand(board)[0];
   const br = board.map(([r]) => RANK_UP.indexOf(r) + 2).sort((a, b) => b - a);
   const hr = hole.map(([r]) => RANK_UP.indexOf(r) + 2).sort((a, b) => b - a);
-  const river = board.length >= 5;
+  const river = board.length >= 5 || madeOnly; // madeOnly — смотреть только на готовую руку, без дро
   // Сет/трипс, стрит, флеш и выше — если рука улучшила борд
   if (c >= 3 && c > bc) return 0;
   // Две пары двумя своими картами
@@ -65,7 +64,7 @@ async function bkResponse(P, node, ai) {
     const nd = P.lib.nodes[[...P.path, node.a[ai]].join("-")];
     return nd ? { a: nd.a, s: nd.s, scale: 100 } : null;
   }
-  const nd = (await ask({ cmd: "node", hist: [...P.hist, ai] })).node;
+  const nd = (await ask(nodeMsg(P, ai))).node;
   return nd && nd.t !== "end" && nd.t !== "chance" ? { a: nd.a, s: nd.s, scale: 1000 } : null;
 }
 
@@ -86,72 +85,150 @@ function bucketsData(cur) {
   return { hands, w, b, size, all: size[0] + size[1] + size[2], cls };
 }
 
-function respHTML(d, resp, P) {
-  // Группы ответов: фолд, колл (или чек), рейз/олл-ин
-  const grp = (a) => (a === "f" ? 0 : a === "c" || a === "x" ? 1 : 2);
-  const names = ["фолд", "колл", "рейз"];
-  const t = [0, 1, 2].map(() => [0, 0, 0]), tot = [0, 0, 0];
-  d.b.forEach((x, k) => {
-    if (x < 0) return;
-    resp.a.forEach((a, i) => { const v = d.w[k] * resp.s[i][k] / resp.scale; t[x][grp(a)] += v; tot[grp(a)] += v; });
-  });
-  const rows = BK.map((bk, x) => {
-    const s = d.size[x]; if (s < 1e-9) return "";
-    return `<div class="bk-resp"><span class="bk-dot" style="background:${bk.color}"></span>${bk.name}: ` +
-      [0, 1, 2].map((g) => `${names[g]} <b>${bkPct(t[x][g] / s)}</b>`).join(" · ") + "</div>";
-  }).join("");
-  return `<div class="bk-resp bk-total">Всего сбросит <b>${bkPct(tot[0] / d.all)}</b> диапазона, заплатит ${bkPct(tot[1] / d.all)}, зарейзит ${bkPct(tot[2] / d.all)}</div>` + rows;
+// ============================================================
+//  Панель «Как думать»: какой вопрос задать себе здесь, как на него ответить и какой ответ даёт солвер.
+//  Те же факты уходят ИИ-тренеру, чтобы он разбирал конкретные руки, а не задавал вопросы.
+// ============================================================
+const isAggr = (a) => "bra".includes(a[0]);
+
+// Тип ситуации: wait / lead — ты ходишь первым, и раздачу вёл соперник / ты сам; price — против ставки; value / middle / draw / bluff — когда ставить или чекать решаешь ты
+function thinkKind(cards, board, facing, first = null) {
+  if (facing) return "price";
+  if (first) return first;
+  const own = evalHand([...cards, ...board])[0], bv = evalHand(board)[0], made = bucketOf(cards, board, true);
+  const drawing = board.length < 5 && handFacts(cards, board).draws.length > 0;
+  const pairOwn = own > bv || cards[0][0] === cards[1][0];
+  if (made === 0) return "value";
+  if (drawing && !pairOwn) return "draw";
+  return made === 1 && (pairOwn || board.length === 5) ? "middle" : "bluff";
+}
+const THINK = {
+  wait: { name: "ты первый, а раздачу ведёт соперник", q: "Кто ставил или повышал последним?",
+    how: ["Вспомни последнее повышение: до флопа или на прошлой улице.", "Если это был соперник, начни с чека почти с любой рукой, даже с сильной: у него в среднем руки лучше, и он часто поставит сам.", "Поставит — тогда вопрос меняется: «Хватает ли мне побед для такой цены?»"] },
+  lead: { name: "ты первый, и раздачу ведёшь ты", q: "Кто ставил или повышал последним?",
+    how: ["Последним до флопа повышал ты, значит, сильных рук у тебя больше.", "Поэтому на флопе ставь почти с любой рукой, чаще всего маленько, около трети банка.", "Дальше, на тёрне, уже решай по силе руки: заплатят ли худшие, сбросят ли лучшие."] },
+  value: { name: "сильная готовая рука", q: "Какие руки хуже моей заплатят?",
+    how: ["Вспомни руки слабее твоей, которым трудно сбросить: пара с кикером хуже, пара помладше, дро.", "Сравни их с руками лучше твоей. Если среди плативших больше худших, ставь.", "Чем больше таких худших рук и дро, тем крупнее ставка. Если заплатят только лучшие, чекай."] },
+  middle: { name: "средняя рука", q: "Если я поставлю, кто заплатит: руки хуже или лучше моей?",
+    how: ["Представь ставку: мусор сбросит, а он тебе и так проигрывает.", "Останутся в основном руки лучше? Тогда ставка ничего не даёт, чекай и иди к вскрытию дёшево.", "Если на борде много дро или пар помладше, маленькая ставка ещё имеет смысл."] },
+  draw: { name: "дро без готовой пары", q: "Сбросит ли он достаточно рук, а если нет, сколько у меня аутов?",
+    how: ["Посчитай, как часто он должен сбрасывать: ставка / (банк + ставка). Для трети банка это 25%, для 75% около 43%.", "У тебя есть запасной путь: можно усилиться. Поэтому хватает и чуть меньшей доли фолдов.", "Чем больше аутов, тем охотнее ставь. Со слабым дро чаще бери бесплатную карту."] },
+  bluff: { name: "слабая рука", q: "Какие руки лучше моей он сбросит и достаточно ли их?",
+    how: ["Назови руки лучше твоей, которые не выдержат ставку: старшие карты, слабые пары.", "Сравни с нужной долей: ставка / (банк + ставка).", "Если у него в основном пары и дро, он заплатит: сдавайся. На ривере блефуй руками, которым нечего терять при вскрытии."] },
+  price: { name: "против ставки", q: "Хватает ли мне побед для такой цены?",
+    how: ["Цена: сколько доплатить, делённое на банк вместе с твоим коллом. Против трети банка 20%, против 75% — 30%, против целого банка — 33%.", "Назови руки, с которыми он так ставит: сильные и блефы (дро, старшие карты). Как часто ты впереди?", "На ривере хватает победить чаще цены. Раньше нужен запас, потому что впереди ещё ставки: без дро около 20 пунктов. С дро на флопе обычно плати, на тёрне уже считай ауты. С очень сильной рукой спроси ещё: заплатят ли руки хуже, если я подниму?"] },
+};
+
+// Снимок для расчёта: берётся сразу, потому что после хода веса меняются
+function thinkSnap(cur) {
+  const P = cur.post, node = P.node, me = P.bets[cur.heroPos], opp = P.bets[other(cur.heroPos)];
+  const d = bucketsData(cur), mine = evalHand([...cur.cards, ...P.board]);
+  d.w = Float32Array.from(d.w);
+  d.cmp = d.hands.map((h, k) => (d.b[k] < 0 ? 0 : Math.sign(cmpHand(evalHand([...strCards(h), ...P.board]), mine)))); // 1 — у соперника лучше
+  const facing = node.a.includes("f"), pot = P.potStreet + me + opp;
+  const bets = node.a.map((a, i) => ({ a, i, label: postLabel(a, P) })).filter((x) => isAggr(x.a)).map((x) => ({ ...x, risk: +x.a.slice(1) - me }));
+  return { d, facing, pot, bets, river: P.board.length === 5,
+    street: P.street, draw: P.board.length < 5 && handFacts(cur.cards, P.board).draws.length > 0, kind: thinkKind(cur.cards, P.board, facing, cur.heroPos === "BB" && P.lead ? (P.lead === "SB" ? "wait" : P.street === "flop" ? "lead" : null) : null),
+    need: facing ? Math.min(opp - me, P.stack0) / (pot + opp - me) : 0, eq: facing ? equityVs(cur, d) : null,
+    resp: bets.map((x) => bkResponse(P, node, x.i).catch(() => null)) };
+}
+// Самые частые руки соперника из заданной группы
+function topHands(d, weight, n = 6) {
+  const c = {};
+  d.hands.forEach((h, k) => { const w = d.b[k] < 0 ? 0 : weight(k); if (w > 0.02) c[classOf(h)] = (c[classOf(h)] || 0) + w; });
+  return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, n).map((e) => e[0]);
+}
+// Что будет после ставки: кто сбросит и кто заплатит, лучше или хуже твоей руки
+function betOutcome(s, bet, resp) {
+  if (!resp) return null;
+  const { d } = s, fi = resp.a.indexOf("f"), fold = (k) => (fi < 0 ? 0 : resp.s[fi][k] / resp.scale);
+  let all = 0, folds = 0, worse = 0, better = 0;
+  d.b.forEach((x, k) => { if (x < 0) return; const f = fold(k), w = d.w[k]; all += w; folds += w * f; if (d.cmp[k] > 0) better += w * (1 - f); else if (d.cmp[k] < 0) worse += w * (1 - f); });
+  if (all < 1e-6) return null;
+  return { label: bet.label, need: bet.risk / (bet.risk + s.pot), fold: folds / all, worse: worse + better > 1e-6 ? worse / (worse + better) : null,
+    payWorse: topHands(d, (k) => (d.cmp[k] < 0 ? d.w[k] * (1 - fold(k)) : 0)), payBetter: topHands(d, (k) => (d.cmp[k] > 0 ? d.w[k] * (1 - fold(k)) : 0)),
+    foldBetter: topHands(d, (k) => (d.cmp[k] > 0 ? d.w[k] * fold(k) : 0)) };
+}
+const listOr = (l) => (l.length ? l.join(", ") : "почти никакие");
+function betVerdict(kind, o) {
+  // Ведущий ставит и ради худших рук, и ради фолдов: показываем то, что здесь работает
+  if (kind === "lead") return o.worse !== null && o.worse >= 0.5 ? betVerdict("value", o)
+    : `Сбросит ${bkPct(o.fold)}${o.fold >= o.need ? ": ставка окупается уже за счёт фолдов" : `, для чистого блефа нужно ${bkPct(o.need)}`}. Если заплатит, дальше ставь осторожнее: худших рук среди плативших ${o.worse === null ? "нет" : bkPct(o.worse)}.`;
+  if (kind === "value" || kind === "middle") return o.worse === null ? "Почти всё сбросит, платить некому." : o.worse >= 0.5
+    ? `Худших среди плативших ${bkPct(o.worse)}: ставка собирает деньги.` : `Худших среди плативших только ${bkPct(o.worse)}: платят в основном руки лучше.`;
+  return o.fold >= o.need ? `Сбросит ${bkPct(o.fold)}, нужно ${bkPct(o.need)}: блеф окупается уже за счёт фолдов.`
+    : `Сбросит ${bkPct(o.fold)}, нужно ${bkPct(o.need)}: одних фолдов не хватает${kind === "draw" ? ", остальное должны добрать ауты" : ""}.`;
+}
+// Границы запаса сверены с солвером на флопе и тёрне: без дро он до 10 пунктов в основном сбрасывает, от 25 почти всегда платит;
+// с дро на флопе платит почти всегда, а на тёрне (осталась одна карта) уверенно — от 15 пунктов
+const MARGIN = [0.1, 0.25], TURN_DRAW = 0.15;
+function priceAdvice(s) {
+  const gap = s.eq - s.need;
+  if (gap < 0) return "fold";
+  if (s.river) return "call";
+  if (s.draw) return s.street === "turn" && gap < TURN_DRAW ? "close" : "call";
+  return gap < MARGIN[0] ? "fold" : gap < MARGIN[1] ? "close" : "call";
+}
+function priceVerdict(s) {
+  const gap = Math.round((s.eq - s.need) * 100), a = priceAdvice(s);
+  return `Нужно побеждать в ${bkPct(s.need)} случаев, против его рук сейчас около ${bkPct(s.eq)}. ` + (gap < 0 ? "Цена не подходит: обычно фолд."
+    : s.river ? "Цена подходит." : s.draw ? (a === "call" ? "Цена подходит, и дро ещё может доехать: обычно колл." : "Впритык: осталась одна карта. С флеш-дро или двусторонним стрит-дро чаще колл, с гатшотом чаще фолд.")
+    : `Дро нет, а впереди ещё ставки, поэтому нужен запас. Здесь он ${gap} п.: ` + ({ fold: "мало, обычно фолд.", close: "впритык, бывает и колл, и фолд.", call: "хватает, обычно колл." })[a]);
+}
+const strengthNote = (s) => (s.river ? "" : "«Лучше» и «хуже» — на эту минуту: дро ещё может доехать, а впереди новые ставки, поэтому солвер иногда решает иначе.");
+
+// Те же ответы текстом — для ИИ-тренера. Дописываются к решению, когда солвер ответит.
+async function addThinkFacts(cur, dec) {
+  try {
+    const s = thinkSnap(cur), t = THINK[s.kind], out = [`Главный вопрос в этой ситуации (${t.name}): «${t.q}»`];
+    if (s.facing && s.eq !== null) out.push(`Ответ: ${priceVerdict(s)} Руки соперника слабее героя: ${listOr(topHands(s.d, (k) => (s.d.cmp[k] < 0 ? s.d.w[k] : 0)))}. Сильнее: ${listOr(topHands(s.d, (k) => (s.d.cmp[k] > 0 ? s.d.w[k] : 0)))}.`);
+    if (s.kind === "wait") out.push("Ответ: последним ставил или повышал соперник, поэтому герою обычно лучше начать с чека.");
+    if (s.kind === "lead") out.push("Ответ: последним до флопа повышал герой, поэтому на флопе он обычно ставит, чаще небольшую ставку.");
+    const res = await Promise.all(s.resp);
+    s.bets.forEach((b, i) => {
+      const o = betOutcome(s, b, res[i]); if (!o) return;
+      out.push(`Если герой выберет «${o.label}»: соперник сбросит ${bkPct(o.fold)} рук (для чистого блефа нужно ${bkPct(o.need)}). Заплатят руки хуже: ${listOr(o.payWorse)}. Заплатят руки лучше: ${listOr(o.payBetter)}. Сбросят руки лучше: ${listOr(o.foldBetter)}.${o.worse === null ? "" : ` Среди плативших худших ${bkPct(o.worse)}.`}`);
+    });
+    if (!s.river) out.push("«Лучше» и «хуже» считаются по нынешнему борду, без будущих карт.");
+    dec.facts.push(...out);
+  } catch (e) { console.warn("think", e); }
 }
 
 function renderBuckets() {
   const box = $("#bkPanel"), cur = state.cur;
   if (!state.showBk || !cur) { box.hidden = true; return; }
   box.hidden = false;
-  const P = cur.post;
-  let html = '<div class="box-title">3 корзины: диапазон соперника</div>';
-  if (P && (cur.phase === "busy" || (P.street !== "flop" && !P.thands))) {
-    box.innerHTML = html + '<div class="step-title">Солвер считает улицу…</div>';
+  const P = cur.post, head = '<div class="box-title">🧭 Как думать</div>';
+  if (cur.phase !== "hero" || cur.answered !== null || !P || !P.node) {
+    box.innerHTML = head + `<div class="step-title">${P || cur.phase === "done" ? "Подсказка появится в твой ход." : "Работает после флопа. До флопа решение берётся из таблицы: кнопка «Подсказка»."}</div>`;
     return;
   }
-  if (!P || !P.node || !P.board || P.board.length < 3) {
-    box.innerHTML = html + '<div class="step-title">Корзины появятся после флопа</div>';
-    return;
+  const key = P.street + "|" + P.path.join("-") + "|" + P.hist.join("-");
+  if (!P.think || P.think.key !== key) {
+    const s = thinkSnap(cur), mark = P.think = { key, s, open: false, res: null };
+    if (!s.d.all) { box.innerHTML = head; return; }
+    Promise.all(s.resp).then((res) => { mark.res = res; if (state.cur === cur && P.think === mark) renderBuckets(); });
   }
-  const d = bucketsData(cur);
-  if (!d.all) { box.innerHTML = html; return; }
-  const bar = '<div class="bk-bar">' + BK.map((bk, x) =>
-    `<i style="background:${bk.color};width:${(d.size[x] / d.all * 100).toFixed(1)}%"></i>`).join("") + "</div>";
-  const rows = BK.map((bk, x) => {
-    const top = Object.entries(d.cls[x]).sort((a, b) => b[1] - a[1]).slice(0, 7).map((e) => e[0]).join(", ");
-    return `<div class="bk-row"><span class="bk-dot" style="background:${bk.color}"></span><b>${bk.name} ${bkPct(d.size[x] / d.all)}</b>` +
-      `<div class="bk-note">${bk.note}${top ? `<br>например: ${top}` : ""}</div></div>`;
-  }).join("");
-  const myB = bucketOf(cur.cards, P.board);
-  html += `<div class="step-title">${STREET_NAME[P.street]}: ${other(cur.heroPos)}, ${Math.round(d.all)} комбо</div>${bar}${rows}` +
-    `<div class="bk-note">Твоя рука ${cur.hand} сама была бы в корзине «${BK[myB].name}»</div>`;
-
-  // Что ответит соперник на каждую твою ставку/рейз — только в твой ход
-  const node = P.node;
-  const aggr = cur.phase === "hero" && cur.answered === null && posOfP(node.p) === cur.heroPos
-    ? node.a.map((a, i) => [a, i]).filter(([a]) => "bra".includes(a[0])) : [];
-  if (aggr.length) {
-    html += '<div class="bk-sub">Если поставишь — как ответит каждая корзина (по солверу):</div>';
-    const key = (P.street === "flop" ? P.path.join("-") : P.hist.join("-")) + "|" + P.street;
-    if (!P.bk || P.bk.key !== key) {
-      P.bk = { key, res: null };
-      const mark = P.bk;
-      Promise.all(aggr.map(([, i]) => bkResponse(P, node, i).catch(() => null))).then((res) => {
-        mark.res = res;
-        if (state.cur === cur && P.bk === mark) renderBuckets();
-      });
-    }
-    if (!P.bk.res) html += '<div class="bk-note">Считаю…</div>';
-    else aggr.forEach(([a], j) => {
-      const r = P.bk.res[j];
-      html += `<div class="bk-act">${postLabel(a, P)}</div>` + (r ? respHTML(d, r, P) : '<div class="bk-note">нет данных</div>');
-    });
-  } else if (cur.phase === "hero" && cur.answered === null) {
-    html += '<div class="bk-note">Сейчас ты отвечаешь на ставку — смотри, какие корзины он мог так разыграть.</div>';
-  }
-  box.innerHTML = html;
+  const { s, open, res } = P.think, t = THINK[s.kind], d = s.d;
+  let html = head + `<div class="bk-note first">Твоя ситуация: ${t.name}</div><div class="think-q">${t.q}</div><ol class="think-how">${t.how.map((x) => `<li>${x}</li>`).join("")}</ol>`;
+  if (!open) { box.innerHTML = html + '<button class="replay think-btn" data-think="1">Ответил себе? Показать ответ</button>'; return; }
+  html += `<div class="bk-sub">Что у него сейчас</div><div class="bk-bar">${BK.map((bk, x) => `<i style="background:${bk.color};width:${(d.size[x] / d.all * 100).toFixed(1)}%"></i>`).join("")}</div>` +
+    BK.map((bk, x) => `<div class="bk-row"><span class="bk-dot" style="background:${bk.color}"></span><b>${bk.name} ${bkPct(d.size[x] / d.all)}</b><div class="bk-note">${bk.note}</div></div>`).join("");
+  if (s.facing && s.eq !== null) html += `<div class="bk-sub">Ответ: ${priceVerdict(s)}</div>
+    <div class="bk-resp">Слабее тебя: ${listOr(topHands(d, (k) => (d.cmp[k] < 0 ? d.w[k] : 0)))}</div><div class="bk-resp">Сильнее: ${listOr(topHands(d, (k) => (d.cmp[k] > 0 ? d.w[k] : 0)))}</div>`;
+  if (s.kind === "wait") { box.innerHTML = html + '<div class="bk-sub">Ответ: последним ставил или повышал соперник, поэтому обычно чек.</div>'; return; }
+  if (s.kind === "lead") html += '<div class="bk-sub">Ответ: последним повышал ты, поэтому обычно ставка.</div>';
+  if (!res) html += '<div class="bk-note first">Считаю…</div>';
+  else s.bets.forEach((b, i) => {
+    const o = betOutcome(s, b, res[i]); if (!o) return;
+    const k = s.facing ? "value" : s.kind;
+    html += `<div class="bk-act">${o.label}</div><div class="bk-resp"><b>${betVerdict(k, o)}</b></div>` + (k === "value" || k === "middle" || k === "lead"
+      ? `<div class="bk-resp">Заплатят хуже: ${listOr(o.payWorse)}</div><div class="bk-resp">Заплатят лучше: ${listOr(o.payBetter)}</div>`
+      : `<div class="bk-resp">Сбросят лучше тебя: ${listOr(o.foldBetter)}</div><div class="bk-resp">Заплатят: ${listOr([...o.payBetter, ...o.payWorse].slice(0, 7))}</div>`);
+  });
+  box.innerHTML = html + (strengthNote(s) ? `<div class="bk-note first">${strengthNote(s)}</div>` : "");
+}
+function bucketsClick(e) {
+  if (!e.target.closest("[data-think]") || !state.cur || !state.cur.post || !state.cur.post.think) return;
+  state.cur.post.think.open = true; renderBuckets();
 }

@@ -102,7 +102,7 @@ const TAG_NAME = {
   "b:paired": "Спаренный борд", "b:conn": "Связанный борд", "b:dry": "Сухой борд",
   "h:A": "Борд с тузом", "h:KQ": "Старшая карта K/Q/J", "h:mid": "Средний борд (старшая 9–T)", "h:low": "Низкий борд (до 8)",
   "pos:IP": "Ты в позиции (SB)", "pos:OOP": "Ты без позиции (BB)",
-  "k:srp": "Обычный банк", "k:3bp": "3-бет банк",
+  ...Object.fromEntries(Object.entries(KINDS).map(([k, v]) => ["k:" + k, v.title])),
   "st:flop": "Флоп", "st:turn": "Тёрн", "st:river": "Ривер",
   "d:first": "Первым: ставить или чекать", "d:face": "Против ставки: фолд, колл или рейз",
 };
@@ -125,7 +125,7 @@ function situationOf(cur) {
   const base = { stack: cur.stack, heroPos: cur.heroPos, hand: cur.hand, cards: cur.cards, botHand: cur.botHand, botCards: cur.botCards };
   const P = cur.post;
   if (!P) return { ...base, type: "pre", spotId: cur.spot.id };
-  return { ...base, type: "post", kind: P.kind, flop: cur.postSeed.flop, perm: cur.postSeed.perm,
+  return { ...base, type: "post", kind: P.kind, rv: cur.postSeed.rv, flop: cur.postSeed.flop, perm: cur.postSeed.perm,
     turn: P.street !== "flop" ? cur.postSeed.turn : null, river: P.street === "river" ? cur.postSeed.river : null,
     flopPath: P.path.slice(), hist: P.street === "flop" ? [] : P.hist.filter((x, i) => !(P.street === "river" && i === P.riverAt)), street: P.street };
 }
@@ -226,22 +226,23 @@ function levelStat(i) {
 
 // ===== Раздачи =====
 // Префлоп-действия до флопа в обычном и 3-бет банке
-const PRE_PATH = { srp: [["SB_OPEN", "raise"], ["BB_VS_RAISE", "call"]], "3bp": [["SB_OPEN", "raise"], ["BB_VS_RAISE", "3bet"], ["SB_VS_3BET", "call"]] };
+// описаны в KINDS (postflop.js)
 
 // Ситуация сразу с флопа: префлоп уже сыгран, дальше — по сценарию (script) или живая игра
 function startSituation(sit, opts = {}) {
   stopPlay(); clearTimeout(botTimer); postAbort();
-  const stack = 100;
+  const kd = KINDS[sit.kind], stack = kd.stack;
   const cur = state.cur = {
-    mode: "sit", sit, stack, heroPos: sit.heroPos, hand: sit.hand, cards: sit.cards, botHand: sit.botHand, botCards: sit.botCards,
+    mode: "sit", sit, stack, six: !!kd.six, heroPos: sit.heroPos, hand: sit.hand, cards: sit.cards, botHand: sit.botHand, botCards: sit.botCards,
     spot: null, phase: "busy", busyText: "Раздаю флоп…", answered: null,
     inv: { SB: 0.5, BB: 1 }, bubbles: {}, path: [], log: [], decisions: [], sel: 0,
     revealed: false, endText: "", postTried: true,
-    postSeed: { kind: sit.kind, flop: sit.flop, perm: sit.perm, turn: sit.turn || null, river: sit.river || null, rolls: [] },
+    postSeed: opts.postSeed || { kind: sit.kind, rv: sit.rv, flop: sit.flop, perm: sit.perm, turn: sit.turn || null, river: sit.river || null, rolls: [] },
     script: { flop: (sit.flopPath || []).slice(), hist: (sit.hist || []).slice() },
     single: !!opts.single, reviewId: opts.reviewId, courseLevel: opts.courseLevel, ruleId: opts.ruleId,
   };
-  for (const [id, act] of PRE_PATH[sit.kind]) {
+  for (const [pos, label] of kd.log || []) cur.log.push({ who: pos === cur.heroPos ? "hero" : "bot", pos, label, pre: true });
+  for (const [id, act] of kd.path || []) {
     const ref = SPOTS[stack][id], label = labelOf(ref, act), amt = amountOf(label);
     if (amt !== null) cur.inv[ref.hero] = amt;
     cur.path.push([id, act]);
@@ -284,6 +285,8 @@ const QUICK_FILTERS = {
   hard: { title: "Сложные", kind: "srp", ok: (f) => flopInfo(f).diff === "hard" },
   "3bp": { title: "3-бет банк", kind: "3bp", ok: () => true },
 };
+// Раздачи до ривера в каждом типе банка: "full:<тип>". В меню попадают только те, для которых посчитаны флопы.
+for (const [k, d] of Object.entries(KINDS)) QUICK_FILTERS["full:" + k] = { title: d.title, kind: k, ok: () => true, full: true };
 // Фильтр по тегу из карты слабых мест (например, "b:mono" или "pos:OOP")
 function quickSpec(filter) {
   if (QUICK_FILTERS[filter]) return QUICK_FILTERS[filter];
@@ -292,7 +295,7 @@ function quickSpec(filter) {
   if (t.startsWith("b:") || t.startsWith("h:")) spec.ok = (f) => flopInfo(f).tags.includes(t);
   if (t === "pos:IP") spec.pos = "SB";
   if (t === "pos:OOP") spec.pos = "BB";
-  if (t === "k:3bp") spec.kind = "3bp";
+  if (KINDS[t.slice(2)] && t.startsWith("k:")) spec.kind = t.slice(2);
   return spec;
 }
 
@@ -301,7 +304,7 @@ async function quickDeal() {
   const spec = quickSpec(L.quickFilter);
   const sit = await randomFlopSituation(spec.kind, spec.ok, spec.pos);
   if (!sit) { toast("Нет подходящих флопов"); L.quickFilter = "ALL"; return quickDeal(); }
-  startSituation(sit, { single: true });
+  startSituation(sit, { single: !spec.full });
 }
 
 // Раздача с начала до префлоп-спота: бот держит руку, с которой точно дойдёт до него; после решения — стоп
@@ -390,7 +393,7 @@ function renderLearnBar() {
     if (cur && cur.attemptFailed) html += `<div class="lb-text fail">❌ Ошибок стало больше ${st.allow} — попытка не засчитана (было ${cur.attemptFailed.n} решений). Начинаем новую попытку.</div>`;
   }
   if (state.mode === "quick" && isRuleFilter(L.quickFilter)) html += ruleBarHTML(cur);
-  else if (state.mode === "quick") html += `<div class="lb-text">⚡ ${quickSpec(L.quickFilter).title} · одно решение на флопе</div>`;
+  else if (state.mode === "quick") html += `<div class="lb-text">⚡ ${quickSpec(L.quickFilter).title} · ${quickSpec(L.quickFilter).full ? "играем до ривера" : "одно решение на флопе"}</div>`;
   if (cur && cur.reviewId) html += `<div class="lb-text review">🔁 Повторение ошибки${cur.reviewDone ? "" : " — реши заново"}</div>`;
   if (cur && cur.levelUp) html += `<div class="lb-text up">🎉 Уровень пройден!${cur.levelUp !== true ? ` Следующая раздача — уже из нового уровня: ${cur.levelUp}.` : ""}</div>`;
   box.innerHTML = html;
@@ -410,9 +413,10 @@ function learnSelectHTML() {
       return `<option value="${i}" ${lock ? "disabled" : ""}>${st.passed ? "✅" : lock ? "🔒" : "▶️"} ${i + 1}. ${lv.title}</option>`;
     }).join("");
   }
-  const opts = Object.entries(QUICK_FILTERS).map(([k, v]) => `<option value="${k}">${v.title}</option>`);
+  const list = (full) => Object.entries(QUICK_FILTERS).filter(([, v]) => !!v.full === full && postAvailable(v.kind)).map(([k, v]) => `<option value="${k}">${v.title}</option>`);
+  const opts = list(false);
   if (!QUICK_FILTERS[L.quickFilter] && !isRuleFilter(L.quickFilter)) opts.push(`<option value="${L.quickFilter}">${quickSpec(L.quickFilter).title}</option>`);
-  return ruleOptionsHTML() + `<optgroup label="Флопы">${opts.join("")}</optgroup>`;
+  return ruleOptionsHTML() + `<optgroup label="Одно решение на флопе">${opts.join("")}</optgroup><optgroup label="Раздача от флопа до ривера">${list(true).join("")}</optgroup>`;
 }
 function learnSelectValue() { return state.mode === "learn" ? String(Math.min(L.course.level, L.course.max)) : L.quickFilter; }
 function learnSelectChange(v) {
@@ -481,7 +485,7 @@ function mistakesContext() {
   L2.push("", "Последние ошибки (рука; ситуация; что выбрал; как играет солвер):");
   for (const m of L.mist.slice().sort((a, b) => b.last - a.last).slice(0, 40)) {
     const s = m.sit;
-    const where = s.type === "pre" ? `${s.stack}bb, ${m.title}` : `${s.kind === "3bp" ? "3-бет банк" : "обычный банк"}, ${s.heroPos === "SB" ? "в позиции" : "без позиции"}, флоп ${sitFlop(s).map(cardText).join(" ")}${s.turn ? ", тёрн " + cardText(s.turn) : ""}${s.river ? ", ривер " + cardText(s.river) : ""}, ${m.title}`;
+    const where = s.type === "pre" ? `${s.stack}bb, ${m.title}` : `${KINDS[s.kind].title}, ${s.heroPos === "SB" ? "в позиции" : "без позиции"}, флоп ${sitFlop(s).map(cardText).join(" ")}${s.turn ? ", тёрн " + cardText(s.turn) : ""}${s.river ? ", ривер " + cardText(s.river) : ""}, ${m.title}`;
     L2.push(`- ${s.cards.map(cardText).join(" ")} (${s.hand}); ${where}; выбрал «${m.chosen}»${m.f !== undefined ? ` (солвер так играет в ${Math.round(m.f * 100)}% случаев)` : ""}; верно «${m.best}»; ошибок здесь: ${m.n}`);
   }
   return L2.join("\n");
@@ -511,7 +515,7 @@ async function syncStats() {
   DLOG.busy = true;
   const log = DLOG.list.slice(0, 200), withStats = Date.now() - DLOG.statsAt > 10 * MIN;
   try {
-    await serverCall("sync", { log, stats: withStats ? { tags: L.tags, mist: L.mist, rules: L.rules, course: L.course, pre: state.stats, fav: FAV.list.length, seen: { srp: POST.seen.srp.size, "3bp": POST.seen["3bp"].size } } : null });
+    await serverCall("sync", { log, stats: withStats ? { tags: L.tags, mist: L.mist, rules: L.rules, course: L.course, pre: state.stats, fav: FAV.list.length, seen: Object.fromEntries(Object.entries(POST.seen).map(([k, v]) => [k, v.size])) } : null });
     if (withStats) DLOG.statsAt = Date.now();
     const sent = new Set(log.map((d) => d.id));
     DLOG.list = DLOG.list.filter((d) => !sent.has(d.id)); saveDlog();

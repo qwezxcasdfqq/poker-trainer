@@ -41,6 +41,7 @@ export class Solver {
     /**
      * board: "Kh7d2c" (флоп), "Kh7d2c5s" (тёрн) или "Kh7d2c5s9h" (ривер).
      * pot, stack — в фишках (у нас 1bb = 10). sizes: "75%" или "33%, 75%"; raise: "2.5x" или "" (без рейзов).
+     * river_sizes, river_raise — то же для ривера (на тёрне его можно упростить, чтобы считать быстрее).
      * @param {string} oop
      * @param {string} ip
      * @param {string} board
@@ -48,15 +49,17 @@ export class Solver {
      * @param {number} stack
      * @param {string} sizes
      * @param {string} raise
+     * @param {string} river_sizes
+     * @param {string} river_raise
      * @param {boolean} compress
      * @param {number} max_mb
      */
-    constructor(oop, ip, board, pot, stack, sizes, raise, compress, max_mb) {
-        const val6 = +pot;
-        const val7 = +stack;
-        const val8 = +compress;
-        const val9 = +max_mb;
-        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+    constructor(oop, ip, board, pot, stack, sizes, raise, river_sizes, river_raise, compress, max_mb) {
+        const val8 = +pot;
+        const val9 = +stack;
+        const val10 = +compress;
+        const val11 = +max_mb;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6;
         try {
             ptr0 = passStringToWasm0(oop, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len0 = WASM_VECTOR_LEN;
@@ -68,7 +71,13 @@ export class Solver {
             len3 = WASM_VECTOR_LEN;
             ptr4 = passStringToWasm0(raise, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len4 = WASM_VECTOR_LEN;
+            ptr5 = passStringToWasm0(river_sizes, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len5 = WASM_VECTOR_LEN;
+            ptr6 = passStringToWasm0(river_raise, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len6 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr6) { wasm.__wbindgen_free(ptr6, len6 * 1, 1); }
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
             if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
             if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
             if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
@@ -76,7 +85,7 @@ export class Solver {
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.solver_new(ptr0, len0, ptr1, len1, ptr2, len2, val6, val7, ptr3, len3, ptr4, len4, val8, val9);
+        const ret = wasm.solver_new(ptr0, len0, ptr1, len1, ptr2, len2, val8, val9, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, val10, val11);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

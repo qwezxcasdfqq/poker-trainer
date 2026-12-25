@@ -1,6 +1,8 @@
 // Генератор библиотеки флопов для тренажёра.
-// Запуск (из postflop-solver): target/release/examples/flop_lib <srp|3bp|both> [с_номера] [по_номер]
-// Читает ../flops.txt и ../solver_ranges.txt, пишет ../library/<флоп>_<srp|3bp>.json.
+// Запуск (из postflop-solver): target/release/examples/flop_lib <типы через запятую> <лимит памяти, ГБ> [с_номера] [по_номер]
+// Например: flop_lib 6srp,srp 12
+// Читает ../flops.txt и ../solver_kinds.txt (make_kinds.js), пишет ../library-v2/<флоп>_<тип>.json.
+// Набор ставок выбирается сам: самый богатый из SIZES, который влезает в лимит памяти.
 // Уже посчитанные файлы пропускает — прогон можно прерывать и продолжать.
 //
 // Формат JSON:
@@ -26,75 +28,96 @@ fn act(a: &Action) -> String {
     }
 }
 
+// Наборы ставок от богатого к бедному: флоп, рейз на флопе, тёрн, рейз на тёрне, ривер.
+// Тёрн и ривер здесь упрощены: приложение считает их заново и с большим выбором.
+const SIZES: [[&str; 5]; 5] = [
+    ["33%, 75%, 125%", "3x", "33%, 75%", "2.5x", "75%"],
+    ["33%, 75%, 125%", "3x", "75%", "2.5x", "75%"],
+    ["33%, 75%, 125%", "3x", "75%", "", "75%"],
+    ["33%, 75%", "3x", "75%", "", "75%"],
+    ["33%", "3x", "75%", "", "75%"],
+];
+
+struct Kind { name: String, oop: String, ip: String, pot: i32, stack: i32 }
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let kind = args.get(1).map(|s| s.as_str()).unwrap_or("both").to_string();
-    let from: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
-    let to: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(usize::MAX);
+    let want: Vec<&str> = args.get(1).expect("какие типы банков считать?").split(',').collect();
+    let max_gb: f64 = args.get(2).and_then(|s| s.parse().ok()).expect("лимит памяти в ГБ?");
+    let from: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let to: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(usize::MAX);
     let flops: Vec<String> = std::fs::read_to_string("../flops.txt").expect("нет ../flops.txt")
         .lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-    let rtxt = std::fs::read_to_string("../solver_ranges.txt").expect("нет ../solver_ranges.txt");
-    let r: Vec<&str> = rtxt.lines().collect();
-    std::fs::create_dir_all("../library").unwrap();
+    let kinds: Vec<Kind> = std::fs::read_to_string("../solver_kinds.txt").expect("нет ../solver_kinds.txt").lines().map(|l| {
+        let f: Vec<&str> = l.trim_end().split('\t').collect();
+        Kind { name: f[0].into(), oop: f[1].into(), ip: f[2].into(), pot: f[3].parse().unwrap(), stack: f[4].parse().unwrap() }
+    }).collect();
+    for w in &want { assert!(kinds.iter().any(|k| k.name == *w), "неизвестный тип {}", w); }
+    std::fs::create_dir_all("../library-v2").unwrap();
 
-    let kinds: Vec<&str> = match kind.as_str() { "srp" => vec!["srp"], "3bp" => vec!["3bp"], _ => vec!["srp", "3bp"] };
     let t_all = Instant::now();
     for (i, flop) in flops.iter().enumerate() {
         let n = i + 1;
         if n < from || n > to { continue; }
-        for k in &kinds {
-            let path = format!("../library/{}_{}.json", flop, k);
+        for k in kinds.iter().filter(|k| want.contains(&k.name.as_str())) {
+            let path = format!("../library-v2/{}_{}.json", flop, k.name);
             if std::path::Path::new(&path).exists() { continue; }
             let t0 = Instant::now();
-            match solve_one(flop, k, &r) {
-                Ok((json, mem, expl)) => {
-                    std::fs::write(&path, json).unwrap();
-                    println!("[{}/{}] {} {}: {:.0} c, {:.1} ГБ, экспл. {:.2}%, всего {:.0} мин",
-                        n, flops.len(), flop, k, t0.elapsed().as_secs_f64(), mem, expl, t_all.elapsed().as_secs_f64() / 60.0);
+            match solve_one(flop, k, max_gb) {
+                Ok((json, mem, expl, set)) => {
+                    // сначала во временный файл: прерванный прогон не оставит половину файла
+                    std::fs::write(format!("{}.tmp", path), json).unwrap();
+                    std::fs::rename(format!("{}.tmp", path), &path).unwrap();
+                    println!("[{}/{}] {} {}: {:.0} c, {:.1} ГБ, экспл. {:.2}%, набор {} ({}), всего {:.0} мин",
+                        n, flops.len(), flop, k.name, t0.elapsed().as_secs_f64(), mem, expl, set + 1, SIZES[set][0], t_all.elapsed().as_secs_f64() / 60.0);
                 }
-                Err(e) => println!("[{}/{}] {} {}: ОШИБКА {}", n, flops.len(), flop, k, e),
+                Err(e) => println!("[{}/{}] {} {}: ОШИБКА {}", n, flops.len(), flop, k.name, e),
             }
         }
     }
     println!("== ГОТОВО за {:.0} мин", t_all.elapsed().as_secs_f64() / 60.0);
 }
 
-fn solve_one(flop: &str, kind: &str, r: &[&str]) -> Result<(String, f64, f32), String> {
-    let three = kind == "3bp";
-    let (oop, ip, pot, stack) = if three { (r[2], r[3], 200, 900) } else { (r[0], r[1], 50, 975) };
-    // SRP: на тёрне/ривере без рейзов (иначе не влезает в 8 ГБ). 3-бет: с рейзами.
-    let later_raise = if three { "2.5x" } else { "" };
-    let fs = BetSizeOptions::try_from(("33%", "3x"))?;
-    let ls = BetSizeOptions::try_from(("75%", later_raise))?;
+fn build(flop: &str, k: &Kind, z: &[&str; 5]) -> Result<PostFlopGame, String> {
+    let o = |s: &str, r: &str| BetSizeOptions::try_from((s, r));
+    let (f, t, r) = (o(z[0], z[1])?, o(z[2], z[3])?, o(z[4], "")?);
     let card_config = CardConfig {
-        range: [oop.parse()?, ip.parse()?],
+        range: [k.oop.parse()?, k.ip.parse()?],
         flop: flop_from_str(flop)?,
         turn: NOT_DEALT,
         river: NOT_DEALT,
     };
     let tree_config = TreeConfig {
         initial_state: BoardState::Flop,
-        starting_pot: pot,
-        effective_stack: stack,
+        starting_pot: k.pot,
+        effective_stack: k.stack,
         rake_rate: 0.0,
         rake_cap: 0.0,
-        flop_bet_sizes: [fs.clone(), fs],
-        turn_bet_sizes: [ls.clone(), ls.clone()],
-        river_bet_sizes: [ls.clone(), ls],
+        flop_bet_sizes: [f.clone(), f],
+        turn_bet_sizes: [t.clone(), t],
+        river_bet_sizes: [r.clone(), r],
         turn_donk_sizes: None,
         river_donk_sizes: None,
         add_allin_threshold: 1.5,
         force_allin_threshold: 0.15,
         merging_threshold: 0.1,
     };
+    PostFlopGame::with_config(card_config, ActionTree::new(tree_config)?)
+}
+
+fn solve_one(flop: &str, k: &Kind, max_gb: f64) -> Result<(String, f64, f32, usize), String> {
     let t0 = Instant::now();
-    let mut game = PostFlopGame::with_config(card_config, ActionTree::new(tree_config)?)?;
-    let (m, mc) = game.memory_usage();
     let gb = |x: u64| x as f64 / 1073741824.0;
-    let compress = gb(m) > 2.5;
-    let mem = gb(if compress { mc } else { m });
-    if mem > 5.0 { return Err(format!("нужно {:.1} ГБ", mem)); }
+    let mut found = None;
+    for (i, z) in SIZES.iter().enumerate() {
+        let g = build(flop, k, z)?;
+        let (m, mc) = g.memory_usage();
+        if gb(m) <= max_gb { found = Some((g, i, gb(m), false)); break; }
+        if gb(mc) <= max_gb { found = Some((g, i, gb(mc), true)); break; }
+    }
+    let (mut game, set, mem, compress) = found.ok_or("не хватает памяти даже на самый простой набор ставок")?;
     game.allocate_memory(compress);
+    let (pot, stack) = (k.pot, k.stack);
 
     let target = pot as f32 * 0.005;
     let mut expl = f32::MAX;
@@ -108,8 +131,8 @@ fn solve_one(flop: &str, kind: &str, r: &[&str]) -> Result<(String, f64, f32), S
     finalize(&mut game);
 
     let mut j = String::new();
-    write!(j, "{{\"flop\":\"{}\",\"kind\":\"{}\",\"pot\":{},\"stack\":{},\"expl\":{:.3},\"sec\":{:.0},\"hands\":[",
-        flop, kind, pot, stack, 100.0 * expl / pot as f32, t0.elapsed().as_secs_f64()).unwrap();
+    write!(j, "{{\"flop\":\"{}\",\"kind\":\"{}\",\"pot\":{},\"stack\":{},\"expl\":{:.3},\"sec\":{:.0},\"set\":{},\"hands\":[",
+        flop, k.name, pot, stack, 100.0 * expl / pot as f32, t0.elapsed().as_secs_f64(), set + 1).unwrap();
     for p in 0..2 {
         let h = holes_to_strings(game.private_cards(p))?;
         let q: Vec<String> = h.iter().map(|s| format!("\"{}\"", s)).collect();
@@ -123,7 +146,7 @@ fn solve_one(flop: &str, kind: &str, r: &[&str]) -> Result<(String, f64, f32), S
     j.push_str("},\"ends\":{");
     j.push_str(&ends.join(","));
     j.push_str("}}");
-    Ok((j, mem, 100.0 * expl / pot as f32))
+    Ok((j, mem, 100.0 * expl / pot as f32, set))
 }
 
 // Обход узлов флопа: записываем стратегию в каждом узле решения до раздачи тёрна.
