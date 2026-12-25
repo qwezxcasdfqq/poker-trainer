@@ -1,0 +1,99 @@
+# Сборщик раздач для покерного тренера.
+# Когда покер-рум закрыт, отправляет ваши сыгранные раздачи в тренер. Пока рум открыт, файлы не читает.
+# Ники соперников заменяются на P1, P2... ещё на этом компьютере. Паролей и денег программа не касается.
+param(
+  [string]$Dir = (Join-Path $env:LOCALAPPDATA 'PokerTrainer'),
+  [string[]]$Rooms = @("$env:LOCALAPPDATA\Red*Star*\data", "$env:ProgramFiles\Red*Star*\data", "${env:ProgramFiles(x86)}\Red*Star*\data", 'C:\Poker\Red*Star*\data'),
+  [string]$Api = 'https://poker-coach.qwezxcasdfqq.workers.dev',
+  [int]$QuietMinutes = 5,
+  [switch]$Once
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$stateFile = Join-Path $Dir 'sent.json'
+$logFile = Join-Path $Dir 'log.txt'
+
+function Log($text) {
+  if ((Test-Path $logFile) -and (Get-Item $logFile).Length -gt 200KB) { Remove-Item $logFile }
+  Add-Content -Path $logFile -Encoding UTF8 -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $text)
+}
+
+# Рум открыт, если работает любая программа из его папки
+function RoomOpen {
+  foreach ($p in Get-Process) {
+    $path = $null
+    try { $path = $p.Path } catch { }
+    if ($p.ProcessName -match 'red\s?star' -or $path -match '[\\/]Red\s?Star[^\\/]*[\\/]') { return $true }
+  }
+  return $false
+}
+
+# Убирает чужие ники. Свой ник становится Hero.
+function Hide-Names([string]$xml) {
+  $hero = [regex]::Match($xml, '<nickname>([^<]*)</nickname>').Groups[1].Value
+  $names = @{}
+  $swap = [System.Text.RegularExpressions.MatchEvaluator] {
+    param($m)
+    $n = $m.Value
+    if ($n -ceq $hero) { return 'Hero' }
+    $k = 'n:' + [BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($n))
+    if (-not $names.ContainsKey($k)) { $names[$k] = 'P' + ($names.Count + 1) }
+    return $names[$k]
+  }
+  $xml = [regex]::Replace($xml, '(?<=\s(?:name|player)=")[^"]+(?=")', $swap)
+  $xml = [regex]::Replace($xml, '\sreg_code="[^"]*"', '')
+  return [regex]::Replace($xml, '<nickname>[^<]*</nickname>', '<nickname>Hero</nickname>')
+}
+
+function Send-Hands([string]$token, [string]$xml) {
+  $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress @{ pc = 'hands'; token = $token; xml = $xml }))
+  return Invoke-RestMethod -Uri $Api -Method Post -ContentType 'application/json; charset=utf-8' -Body $body -TimeoutSec 60
+}
+
+function Sync-All {
+  $token = (Get-Content (Join-Path $Dir 'key.txt') -Raw).Trim()
+  $sent = @{}
+  if (Test-Path $stateFile) { (Get-Content $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $sent[$_.Name] = [int]$_.Value } }
+  $border = (Get-Date).AddMinutes(-$QuietMinutes)
+  $dirs = @(Resolve-Path -Path $Rooms -ErrorAction SilentlyContinue | ForEach-Object { $_.ProviderPath })
+  if (-not $dirs) { return }
+  $files = @(Get-ChildItem -LiteralPath $dirs -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.xml' -and $_.LastWriteTime -le $border })
+  foreach ($f in $files) {
+    $key = $f.FullName + '|' + $f.Length + '|' + $f.LastWriteTimeUtc.Ticks
+    if ($sent.ContainsKey($key)) { continue }
+    if (RoomOpen) { return }
+    $text = [IO.File]::ReadAllText($f.FullName)
+    $first = [regex]::Match($text, '<game\s')
+    $saved = 0
+    if ($text -match '<session' -and $first.Success) {
+      $text = Hide-Names $text
+      $first = [regex]::Match($text, '<game\s')
+      $head = $text.Substring(0, $first.Index)
+      $games = @([regex]::Matches($text, '(?s)<game\s.*?</game>') | ForEach-Object { $_.Value })
+      for ($i = 0; $i -lt $games.Count; $i += 40) {
+        $part = $games[$i..([Math]::Min($i + 39, $games.Count - 1))] -join "`n"
+        $saved += (Send-Hands $token ($head + $part)).saved
+      }
+      Log ("Отправлено раздач: $saved из " + $games.Count + ' (' + $f.Name + ')')
+    }
+    # запоминаем только после успешной отправки; старые записи о том же файле не нужны
+    @($sent.Keys) | Where-Object { $_.StartsWith($f.FullName + '|') } | ForEach-Object { $sent.Remove($_) }
+    $sent[$key] = $saved
+    ConvertTo-Json -Compress $sent | Set-Content -Path $stateFile -Encoding UTF8
+  }
+}
+
+$mutex = New-Object System.Threading.Mutex($false, 'PokerTrainerCollector')
+if (-not $Once -and -not $mutex.WaitOne(0)) { exit }
+while ($true) {
+  try { if (-not (RoomOpen)) { Sync-All } }
+  catch {
+    Log ('Ошибка: ' + $_.Exception.Message)
+    if ($Once) { throw }
+    $resp = $_.Exception.Response
+    if ($resp -and [int]$resp.StatusCode -eq 403) { Log 'Компьютер отключён в тренере, программа остановлена'; exit }
+  }
+  if ($Once) { break }
+  Start-Sleep -Seconds 60
+}

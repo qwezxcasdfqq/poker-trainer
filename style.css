@@ -341,3 +341,10 @@ button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10
 .sch-acts.long { flex-direction: column; }
 .form .replay { align-self: end; }
 .rule-card.bank { margin: 10px 0 0; }
+.leak { padding: 10px 0; border-top: 1px solid #1f4a36; font-size: 14px; }
+.leak span { float: right; color: #ff8b7b; }
+.leak small { display: block; margin-top: 4px; color: #9fc2ae; line-height: 1.45; }
+.steps { padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.steps li { margin-bottom: 12px; }
+.copy { display: block; margin: 8px 0; padding: 10px; border-radius: 8px; background: #0b2419; font-size: 12px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.code { font-size: 18px; letter-spacing: 1px; user-select: all; -webkit-user-select: all; }

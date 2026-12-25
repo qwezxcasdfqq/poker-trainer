@@ -1,0 +1,8 @@
+# Полное удаление сборщика раздач с компьютера
+& {
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.CommandLine -like '*PokerTrainer\collector.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+  Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'PokerTrainer.lnk') -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $env:LOCALAPPDATA 'PokerTrainer') -Recurse -Force -ErrorAction SilentlyContinue
+  Write-Host 'Сборщик удалён.' -ForegroundColor Green
+}

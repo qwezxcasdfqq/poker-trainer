@@ -1,4 +1,4 @@
-// ---------- Школа: префлоп 6-max, порядок ходов, расчёты, журнал игры ----------
+// ---------- Школа: префлоп 6-max, порядок ходов, расчёты, итоги игры ----------
 // Отдельный экран поверх хедз-ап тренера. Берёт из app.js карты, сетку и хранилище, из learn.js — bigSave и интервалы повторения.
 
 // ===== Чарты 6-max, 100bb =====
@@ -44,7 +44,7 @@ const SIX = {
 const OPENS = ["UTG", "MP", "CO", "BTN", "SB"];
 
 const SCH = {
-  d: { over: {}, last: {}, mist: {}, day: null, games: [], bank: null }, // что хранится: правки чартов, последние ответы, ошибки, план дня, журнал, деньги на игру
+  d: { over: {}, last: {}, mist: {}, day: null, games: [], bank: null }, // что хранится: правки чартов, последние ответы, ошибки, план дня, деньги на игру; games — старый ручной журнал, больше не используется
   tab: "today", spot: "UTG", kind: { ord: "ALL", math: "ALL", ppl: "ALL" }, chart: false, edit: false, q: null, recent: [],
 };
 const saveSchool = () => bigSave("school", SCH.d);
@@ -357,7 +357,7 @@ function todayHTML() {
   return `<h3>План на сегодня</h3>` + PLAN.map(([g, name, n, tab]) => `<button class="plan" data-tab="${tab}"><span>${d[g] >= n ? "✅ " : ""}${name}</span><span>${d[g]} / ${n}</span>
       <i style="width:${Math.min(100, d[g] / n * 100)}%"></i></button>`).join("") +
     `<button class="plan" data-do="play"><span>🃏 После флопа, 10 минут</span><span>→</span></button>
-     <button class="plan" data-tab="log"><span>${SCH.d.games.some((x) => x.d === dayKey()) ? "✅ " : ""}💵 Игра 6-max в покер-руме, 30 минут</span><span>записать →</span></button>
+     <button class="plan" data-tab="log"><span>${SCH.play && SCH.play.days.some((x) => x.d === dayKey()) ? "✅ " : ""}💵 Игра 6-max в покер-руме, 30 минут</span><span>→</span></button>
      <p class="hint">Реальная игра идёт в отдельном приложении покер-рума. Закрой тренажёр, пока играешь: подсказки во время игры запрещены правилами румов.</p>
      <p class="hint">Ошибок на повторение: ${due}. Они сами попадутся во вкладке «6-max».</p>` +
     table("Префлоп 6-max", Object.entries(SIX).map(([k, s]) => ["pre:" + k, s.title])) +
@@ -372,54 +372,91 @@ const LIMITS = [0.02, 0.05, 0.1, 0.25, 0.5, 1];
 const nl = (bb) => "NL" + Math.round(bb * 100);
 function bankAdvice(bank, last) {
   const fit = LIMITS.filter((l) => bank >= 50 * 100 * l).pop();
-  if (!fit) return `Для ${nl(LIMITS[0])} нужно $${50 * 100 * LIMITS[0]}. С меньшей суммой играй ${nl(LIMITS[0])} и будь готов, что неудачная серия её съест.`;
+  if (!fit) return `Для ${nl(LIMITS[0])} нужно ${playCur()}${50 * 100 * LIMITS[0]}. С меньшей суммой играй ${nl(LIMITS[0])} и будь готов, что неудачная серия её съест.`;
   if (last && last > fit && bank < 30 * 100 * last) return `Спускайся на ${nl(fit)}: на ${nl(last)} осталось меньше 30 стеков.`;
-  if (last && last > fit) return `На ${nl(last)} оставайся, пока есть 30 стеков ($${num(3000 * last, 0)}). Новые лимиты выше не пробуй.`;
+  if (last && last > fit) return `На ${nl(last)} оставайся, пока есть 30 стеков (${playCur()}${num(3000 * last, 0)}). Новые лимиты выше не пробуй.`;
   const next = LIMITS[LIMITS.indexOf(fit) + 1];
-  return `Твой лимит: ${nl(fit)}.` + (next ? ` На ${nl(next)} переходи при $${num(5000 * next, 0)} и плюсе хотя бы на 20 000 рук.` : "");
+  return `Твой лимит: ${nl(fit)}.` + (next ? ` На ${nl(next)} переходи при ${playCur()}${num(5000 * next, 0)} и плюсе хотя бы на 20 000 рук.` : "");
 }
+// Деньги считаются сами: введённая сумма плюс результат раздач, пришедших после ввода
+const playCur = () => (SCH.play && SCH.play.sum[0] ? { USD: "$", EUR: "€", GBP: "£" }[SCH.play.sum[0].cur] || SCH.play.sum[0].cur + " " : "$");
+const playMoney = () => (SCH.play && SCH.play.sum.length ? SCH.play.sum.filter((x) => x.cur === SCH.play.sum[0].cur).reduce((s, x) => s + x.money, 0) : 0);
+function bankNow() { return SCH.d.bank === null ? null : SCH.d.bank + (SCH.play ? playMoney() - (SCH.d.bankBase || 0) : 0); }
 function bankHTML() {
-  const b = SCH.d.bank, last = SCH.d.games[0] && SCH.d.games[0].l, day = SCH.d.games.filter((g) => g.d === dayKey()).reduce((s, g) => s + g.r, 0);
-  return `<h3>Деньги на игру</h3><div class="form"><label>Сейчас, $<input id="gBank" inputmode="decimal" placeholder="100" value="${b === null ? "" : Math.round(b * 100) / 100}"></label><button class="replay" data-do="bank">Сохранить</button></div>` +
-    (b === null ? '<p class="hint">Впиши сумму, которую готов потерять. Дальше она меняется сама после каждой записи.</p>' : `<div class="rule-card bank">${bankAdvice(b, last)}</div>`) +
+  const b = bankNow(), p = SCH.play, last = p && p.sum[0] && p.sum[0].bb, day = p ? p.days.filter((g) => g.d === dayKey()).reduce((s, g) => s + g.r, 0) : 0;
+  return `<h3>Деньги на игру</h3><div class="form"><label>Сейчас, ${playCur()}<input id="gBank" inputmode="decimal" placeholder="100" value="${b === null ? "" : Math.round(b * 100) / 100}"></label><button class="replay" data-do="bank">Сохранить</button></div>` +
+    (b === null ? '<p class="hint">Впиши сумму, которую готов потерять. Если компьютер подключён, дальше она меняется сама. Снова вписывай только после пополнения или вывода.</p>' : `<div class="rule-card bank">${bankAdvice(b, last)}</div>`) +
     (day <= -300 ? '<div class="rule-card bank">Сегодня минус три стека или больше. Останавливайся: дальше обычно играют хуже.</div>' : "");
 }
 
-// ===== Журнал =====
-// Разброс результата в bb на 100 рук: приблизительные типичные значения
-const SD100 = { "6max": 95, hu: 130 };
-function logStats(games) {
-  let hands = 0, bb = 0, usd = 0, v = 0;
-  for (const g of games) { hands += g.h; bb += g.r; usd += g.r * g.l; v += SD100[g.f] ** 2 * g.h / 100; }
-  const k = hands / 100;
-  return { hands, bb, usd, rate: k ? bb / k : 0, err: k ? 1.96 * Math.sqrt(v) / k : 0 };
-}
+// ===== Игра в покер-руме =====
+// Раздачи присылает программа на компьютере (pc/collector.txt), сводку считает наш сервер (coach-worker/src/play.js)
+// Разброс результата в bb на 100 рук: приблизительное типичное значение для 6-max
+const SD100 = 95;
 const num = (x, d = 1) => (Math.round(x * 10 ** d) / 10 ** d).toLocaleString("ru-RU");
-function logHTML() {
-  const s = logStats(SCH.d.games), lo = s.rate - s.err, hi = s.rate + s.err;
-  return bankHTML() + `<h3>Новая запись</h3><div class="form">
-      <label>Дата<input id="gDate" type="date" value="${dayKey()}"></label>
-      <label>Формат<select id="gFmt"><option value="6max">6-max</option><option value="hu">Хедз-ап</option></select></label>
-      <label>Большой блайнд, $<input id="gLim" inputmode="decimal" value="${SCH.d.games[0] ? SCH.d.games[0].l : 0.02}"></label>
-      <label>Сыграно рук<input id="gHands" inputmode="numeric" placeholder="250"></label>
-      <label>Результат в bb<input id="gRes" inputmode="text" placeholder="-35"></label></div>
-    <button class="next" data-do="addGame">Записать</button>` +
-    (s.hands ? `<h3>Итог</h3><table><tr><td>Рук</td><td>${num(s.hands, 0)}</td></tr><tr><td>Результат</td><td>${num(s.bb)} bb · ${num(s.usd, 2)} $</td></tr>
-        <tr><td>Винрейт</td><td>${num(s.rate)} bb/100</td></tr><tr><td>С учётом везения</td><td>от ${num(lo)} до ${num(hi)}</td></tr></table>
-      <p class="hint">${lo > 0 ? "Плюс уже трудно объяснить одним везением." : hi < 0 ? "Минус уже трудно объяснить невезением: спустись по лимиту и разбери ошибки." : "Рук пока мало: такой результат может быть и у плюсового, и у минусового игрока."} Оценка приблизительная.</p>
-      <h3>Записи</h3>${SCH.d.games.map((g, i) => `<div class="game"><span>${g.d.split("-").reverse().join(".")} · ${g.f === "hu" ? "HU" : "6-max"} · bb $${g.l}</span><span>${num(g.h, 0)} рук</span><b class="${g.r >= 0 ? "good" : "low"}">${g.r > 0 ? "+" : ""}${num(g.r)} bb</b><button data-del="${i}">${SCH.del === i ? "Точно?" : "✕"}</button></div>`).join("")}`
-      : '<p class="hint">Записывай каждую игру: по памяти результат почти всегда кажется лучше или хуже настоящего.</p>');
+const signed = (x) => `<b class="${x >= 0 ? "good" : "low"}">${x > 0 ? "+" : ""}${num(x)} bb</b>`;
+const PC_CMD = "irm https://qwezxcasdfqq.github.io/poker-trainer/pc/install.txt | iex";
+
+async function loadPlay() {
+  if (!tg || !tg.initData) { SCH.playErr = "Игра видна только внутри Telegram."; return; }
+  try { SCH.play = await serverCall("play"); SCH.playErr = null; if (SCH.play.linked) SCH.code = null; takeMistakes(); }
+  catch (e) { SCH.playErr = "Не удалось загрузить игру: " + e.message; }
+  if (!$("#schoolScreen").hidden && (SCH.tab === "log" || SCH.tab === "today") && document.activeElement !== $("#gBank")) renderSchool();
 }
-function addGame() {
-  const n = (id) => { const v = $(id).value.trim().replace(",", ".").replace("−", "-"); return v === "" ? NaN : Number(v); };
-  const g = { d: $("#gDate").value, f: $("#gFmt").value === "hu" ? "hu" : "6max", l: n("#gLim"), h: n("#gHands"), r: n("#gRes") };
-  if (!/^\d{4}-\d\d-\d\d$/.test(g.d)) return toast("Укажи дату");
-  if (!(g.l > 0 && isFinite(g.l))) return toast("Большой блайнд — число больше нуля, например 0.02");
-  if (!(Number.isInteger(g.h) && g.h > 0)) return toast("Сколько рук сыграно? Нужно целое число");
-  if (!isFinite(g.r)) return toast("Результат — число в bb, минус для проигрыша");
-  if (SCH.d.bank !== null) SCH.d.bank += g.r * g.l;
-  SCH.d.games.push(g); SCH.d.games.sort((a, b) => b.d.localeCompare(a.d));
-  SCH.del = null; saveSchool(); renderSchool(); toast("Записано");
+// Префлоп-решения, которые расходятся с чартом: [спот, рука, действие, сколько раз]
+function offChart() {
+  return SCH.play ? SCH.play.dec.filter(([s, h, a]) => s in SIX && ALL_HANDS.includes(h) && hands6(s).includes(h) && strat6(s)[h] !== a) : [];
+}
+// Новые ошибки из игры сами попадают в повторение; те, что уже были учтены, второй раз не добавляются
+function takeMistakes() {
+  const n = {}, was = SCH.d.fromPlay || {};
+  for (const [s, h, , c] of offChart()) n[`${s}|${h}`] = (n[`${s}|${h}`] || 0) + c;
+  let add = 0;
+  for (const [k, c] of Object.entries(n).sort((a, b) => b[1] - a[1])) {
+    if (c <= (was[k] || 0)) continue;
+    if (add >= 40) break; // остальные добавятся в следующий раз
+    was[k] = c; add++;
+    SCH.d.mist[k] = { n: (SCH.d.mist[k] ? SCH.d.mist[k].n : 0) + 1, box: 0, due: Date.now() };
+  }
+  if (add) { SCH.d.fromPlay = was; saveSchool(); }
+}
+
+function linkHTML() {
+  const p = SCH.play;
+  if (p && p.linked && !SCH.code) return `<p class="hint">🟢 Компьютер подключён${p.seen ? ", последняя связь " + new Date(p.seen).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : ""}. Раздачи приходят сами через несколько минут после закрытия рума.</p>
+    <button class="reset" data-do="pcOff">${SCH.del === "pc" ? "Точно отключить?" : "Отключить компьютер"}</button>`;
+  return `<h3>Подключить компьютер</h3>` + (SCH.code ? `<ol class="steps"><li>На компьютере нажми <b>Win + R</b>, напиши <b>powershell</b> и нажми Enter.</li>
+      <li>Вставь строку и нажми Enter:<code class="copy">${PC_CMD}</code><button class="replay" data-do="copyCmd">Скопировать строку</button></li>
+      <li>Введи код: <b class="code">${SCH.code.slice(0, 4)}-${SCH.code.slice(4)}</b>. Он действует 15 минут.</li></ol>
+      <button class="next" data-do="pcCheck">Готово, проверить</button>`
+    : `<p class="hint">Один раз, 2 минуты. Потом RedStar сохраняет раздачи на компьютере, а небольшая программа отправляет их сюда, когда рум закрыт. Ничего записывать и выгружать не нужно.</p>
+      <button class="next" data-do="pcCode">Получить код</button>`);
+}
+function logHTML() {
+  const p = SCH.play;
+  if (!p) return bankHTML() + `<p class="hint">${SCH.playErr || "Загружаю…"}</p>`;
+  const six = p.sum.filter((x) => x.six), hands = six.reduce((s, x) => s + x.h, 0), r = six.reduce((s, x) => s + x.r, 0), hu = p.sum.filter((x) => !x.six).reduce((s, x) => s + x.h, 0);
+  let html = p.linked && !SCH.code ? "" : linkHTML();
+  html += bankHTML();
+  if (hands) {
+    const k = hands / 100, rate = r / k, err = 1.96 * SD100 / Math.sqrt(k), lo = rate - err, hi = rate + err;
+    html += `<h3>6-max</h3><table><tr><td>Рук</td><td>${num(hands, 0)}</td></tr><tr><td>Результат</td><td>${signed(r)}</td></tr>
+        <tr><td>Винрейт</td><td>${num(rate)} bb/100</td></tr><tr><td>С учётом везения</td><td>от ${num(lo)} до ${num(hi)}</td></tr></table>
+      <p class="hint">${lo > 0 ? "Плюс уже трудно объяснить одним везением." : hi < 0 ? "Минус уже трудно объяснить невезением: спустись по лимиту и разбери ошибки." : "Рук пока мало: такой результат может быть и у плюсового, и у минусового игрока."} Оценка приблизительная.</p>`;
+    const off = offChart(), bad = {}, all = {};
+    for (const [s, , , c] of p.dec) if (s in SIX) all[s] = (all[s] || 0) + c;
+    for (const x of off) (bad[x[0]] = bad[x[0]] || []).push(x);
+    const total = Object.values(all).reduce((a, b) => a + b, 0), wrong = off.reduce((a, x) => a + x[3], 0);
+    html += `<h3>Префлоп: где расходишься с чартом</h3>` + (!total ? '<p class="hint">Пока нет раздач, для которых есть чарт.</p>'
+      : `<p class="hint">Не по чарту ${num(wrong, 0)} из ${num(total, 0)} решений. Эти руки уже добавлены в повторение на вкладке «6-max».</p>` +
+        Object.entries(bad).map(([s, l]) => [s, l, l.reduce((a, x) => a + x[3], 0)]).sort((a, b) => b[2] - a[2]).slice(0, 6).map(([s, l, c]) =>
+          `<div class="leak"><b>${SIX[s].title}</b> <span>${c} из ${all[s]}</span><small>${l.sort((a, b) => b[3] - a[3]).slice(0, 6).map(([, h, a]) => `${h}: ${(ACTIONS[a] || { name: a }).name.toLowerCase()}, нужно ${ACTIONS[strat6(s)[h]].name.toLowerCase()}`).join(" · ")}</small></div>`).join(""));
+    html += `<h3>По позициям</h3><table>${POS6.map((n) => p.pos.find((x) => x.pos === n)).filter(Boolean).map((x) => `<tr><td>${x.pos}, ${num(x.h, 0)} рук</td><td>${signed(x.r)}</td></tr>`).join("")}</table>
+      <p class="hint">На SB и BB в минусе все: там ставят вслепую. Меньше чем на 10 000 рук выводы по позициям делать рано.</p>`;
+  }
+  if (p.days.length) html += `<h3>По дням</h3>${p.days.slice(0, 14).map((g) => `<div class="game"><span>${g.d.split("-").reverse().join(".")}</span><span>${num(g.h, 0)} рук</span>${signed(g.r)}</div>`).join("")}`;
+  if (hu) html += `<p class="hint">Раздачи один на один (${num(hu, 0)}) учтены только в деньгах и по дням.</p>`;
+  return html + (p.linked && !SCH.code ? linkHTML() : "");
 }
 
 function renderSchool() {
@@ -430,6 +467,7 @@ function renderSchool() {
 }
 function schoolTab(tab) { SCH.tab = tab; SCH.q = null; SCH.edit = false; SCH.del = null; $("#schoolScreen").scrollTop = 0; renderSchool(); }
 function openSchool() {
+  loadPlay();
   renderSchool();
   $("#schoolScreen").hidden = false;
   document.querySelector(".app").hidden = true;
@@ -468,20 +506,22 @@ async function initSchool() {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.ans) return schoolAnswer(b.dataset.ans);
     if (b.dataset.tab) return schoolTab(b.dataset.tab);
-    if (b.dataset.del) {
-      if (SCH.del === +b.dataset.del) { const [g] = SCH.d.games.splice(SCH.del, 1); if (SCH.d.bank !== null) SCH.d.bank -= g.r * g.l; SCH.del = null; saveSchool(); } else SCH.del = +b.dataset.del;
-      return renderSchool();
-    }
     const act = b.dataset.do;
     if (act === "next") SCH.q = null;
     else if (act === "chart") { SCH.chart = !SCH.chart; SCH.edit = false; }
     else if (act === "edit") { SCH.edit = !SCH.edit; SCH.q = null; if (!(SCH.spot in SIX)) SCH.spot = "UTG"; }
     else if (act === "unedit") { delete SCH.d.over[SCH.spot]; saveSchool(); }
-    else if (act === "addGame") return addGame();
+    else if (act === "copyCmd") { navigator.clipboard.writeText(PC_CMD).then(() => toast("Скопировано"), () => toast("Не вышло: выдели строку и скопируй")); return; }
+    else if (act === "pcCheck") { loadPlay().then(() => toast(SCH.playErr || (SCH.play.linked ? "Компьютер подключён" : "Пока не вижу компьютер. Введи код в окне PowerShell"))); return; }
+    else if (act === "pcCode") { serverCall("pcCode").then((r) => { SCH.code = r.code; renderSchool(); }, (e) => toast(e.message)); return; }
+    else if (act === "pcOff") {
+      if (SCH.del !== "pc") SCH.del = "pc";
+      else { SCH.del = null; serverCall("pcOff").then(loadPlay, (e) => toast(e.message)); return; }
+    }
     else if (act === "bank") {
       const v = Number($("#gBank").value.trim().replace(",", "."));
       if (!(v >= 0) || $("#gBank").value.trim() === "") return toast("Сумма — число, например 100");
-      SCH.d.bank = v; saveSchool();
+      SCH.d.bank = v; SCH.d.bankBase = playMoney(); saveSchool();
     }
     else if (act === "play") {
       // лучше всего BTN против BB из 6-max; если этих флопов ещё нет — обычная раздача один на один

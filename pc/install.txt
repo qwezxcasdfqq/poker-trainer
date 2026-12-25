@@ -1,0 +1,35 @@
+# Установка сборщика раздач. Права администратора не нужны.
+& {
+  $ErrorActionPreference = 'Stop'
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $api = if ($env:PT_API) { $env:PT_API } else { 'https://poker-coach.qwezxcasdfqq.workers.dev' }
+  $site = if ($env:PT_SITE) { $env:PT_SITE } else { 'https://qwezxcasdfqq.github.io/poker-trainer/pc' }
+  $dir = Join-Path $env:LOCALAPPDATA 'PokerTrainer'
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+  $code = Read-Host 'Введите код из тренера (Школа - Игра)'
+  $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress @{ pc = 'pair'; code = $code }))
+  try { $r = Invoke-RestMethod -Uri $api -Method Post -ContentType 'application/json; charset=utf-8' -Body $body }
+  catch { Write-Host 'Не получилось: код не подошёл, устарел или нет интернета. Возьмите новый код и повторите.' -ForegroundColor Red; return }
+
+  # остановить прежнюю копию, если она работает
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*PokerTrainer\collector.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+  $script = Join-Path $dir 'collector.ps1'
+  $client = New-Object Net.WebClient
+  $client.Encoding = [Text.Encoding]::UTF8
+  [IO.File]::WriteAllText($script, $client.DownloadString("$site/collector.txt"), (New-Object Text.UTF8Encoding($true)))
+  Set-Content -Path (Join-Path $dir 'key.txt') -Value $r.token -Encoding ASCII
+  if (Test-Path (Join-Path $dir 'sent.json')) { Remove-Item (Join-Path $dir 'sent.json') }
+
+  $arg = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $script + '"'
+  $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'PokerTrainer.lnk'))
+  $link.TargetPath = 'powershell.exe'; $link.Arguments = $arg; $link.WindowStyle = 7; $link.Save()
+  Start-Process powershell.exe -ArgumentList $arg -WindowStyle Hidden
+
+  Write-Host 'Готово. Дальше всё само: сыграли, закрыли рум, через несколько минут раздачи в тренере.' -ForegroundColor Green
+  if ((Test-Path "$env:LOCALAPPDATA\Red*Star*\data", "$env:ProgramFiles\Red*Star*\data", "${env:ProgramFiles(x86)}\Red*Star*\data", 'C:\Poker\Red*Star*\data') -notcontains $true) {
+    Write-Host 'Папку RedStar пока не вижу. Это нормально, если рум ещё не установлен или в нём не играли.' -ForegroundColor Yellow
+  }
+}
