@@ -348,3 +348,7 @@ button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10
 .steps li { margin-bottom: 12px; }
 .copy { display: block; margin: 8px 0; padding: 10px; border-radius: 8px; background: #0b2419; font-size: 12px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .code { font-size: 18px; letter-spacing: 1px; user-select: all; -webkit-user-select: all; }
+.file { display: block; text-align: center; cursor: pointer; }
+.file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.pc { margin-top: 18px; font-size: 14px; color: #9fc2ae; }
+.pc summary { cursor: pointer; padding: 8px 0; }

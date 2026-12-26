@@ -385,12 +385,12 @@ function bankNow() { return SCH.d.bank === null ? null : SCH.d.bank + (SCH.play 
 function bankHTML() {
   const b = bankNow(), p = SCH.play, last = p && p.sum[0] && p.sum[0].bb, day = p ? p.days.filter((g) => g.d === dayKey()).reduce((s, g) => s + g.r, 0) : 0;
   return `<h3>Деньги на игру</h3><div class="form"><label>Сейчас, ${playCur()}<input id="gBank" inputmode="decimal" placeholder="100" value="${b === null ? "" : Math.round(b * 100) / 100}"></label><button class="replay" data-do="bank">Сохранить</button></div>` +
-    (b === null ? '<p class="hint">Впиши сумму, которую готов потерять. Если компьютер подключён, дальше она меняется сама. Снова вписывай только после пополнения или вывода.</p>' : `<div class="rule-card bank">${bankAdvice(b, last)}</div>`) +
+    (b === null ? '<p class="hint">Впиши сумму, которую готов потерять. Дальше она меняется сама по загруженным раздачам. Снова вписывай только после пополнения или вывода.</p>' : `<div class="rule-card bank">${bankAdvice(b, last)}</div>`) +
     (day <= -300 ? '<div class="rule-card bank">Сегодня минус три стека или больше. Останавливайся: дальше обычно играют хуже.</div>' : "");
 }
 
 // ===== Игра в покер-руме =====
-// Раздачи присылает программа на компьютере (pc/collector.txt), сводку считает наш сервер (coach-worker/src/play.js)
+// Раздачи приходят файлом с телефона или от программы на компьютере (pc/collector.txt), сводку считает наш сервер (coach-worker/src/play.js)
 // Разброс результата в bb на 100 рук: приблизительное типичное значение для 6-max
 const SD100 = 95;
 const num = (x, d = 1) => (Math.round(x * 10 ** d) / 10 ** d).toLocaleString("ru-RU");
@@ -421,23 +421,75 @@ function takeMistakes() {
   if (add) { SCH.d.fromPlay = was; saveSchool(); }
 }
 
-function linkHTML() {
+// Файл раздач с телефона. Идёт тем же путём, что и с компьютера: приложение само получает ключ по одноразовому коду.
+const pcLinked = () => SCH.play && SCH.play.linked && !SCH.d.fileKey && !SCH.code;
+function hideNames(xml) { // чужие ники не покидают телефон, свой становится Hero
+  const hero = (xml.match(/<nickname>([^<]*)<\/nickname>/) || [])[1], ids = new Map();
+  return xml.replace(/(\s(?:name|player)=")([^"]+)(?=")/g, (_, k, n) => {
+    if (n === hero) return k + "Hero";
+    if (!ids.has(n)) ids.set(n, "P" + (ids.size + 1));
+    return k + ids.get(n);
+  }).replace(/\sreg_code="[^"]*"/g, "").replace(/<nickname>[^<]*<\/nickname>/g, "<nickname>Hero</nickname>");
+}
+async function pcCall(data) {
+  const r = await fetch(COACH_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.error || "Сервер не отвечает"), { status: r.status });
+  return d;
+}
+async function newFileKey() {
+  SCH.d.fileKey = (await pcCall({ pc: "pair", code: (await serverCall("pcCode")).code })).token;
+  saveSchool();
+}
+async function sendHands(xml) {
+  if (!SCH.d.fileKey) await newFileKey();
+  try { return (await pcCall({ pc: "hands", token: SCH.d.fileKey, xml })).saved; }
+  catch (e) { if (e.status !== 403) throw e; await newFileKey(); return (await pcCall({ pc: "hands", token: SCH.d.fileKey, xml })).saved; }
+}
+const playCount = () => SCH.play.sum.reduce((s, x) => s + x.h, 0);
+async function loadFiles(files) {
+  if (SCH.sending) return;
+  if (!SCH.play) return toast(SCH.playErr || "Подожди пару секунд и попробуй ещё раз");
+  SCH.sending = true; SCH.fileMsg = "Загружаю…"; renderSchool();
+  const was = playCount(), bad = []; let saved = 0;
+  try {
+    for (const f of files) {
+      const text = await f.text(), at = text.search(/<game\s/);
+      const games = at < 0 || !text.includes("<session") ? [] : hideNames(text).match(/<game\s[\s\S]*?<\/game>/g) || [];
+      if (!games.length) { bad.push(f.name); continue; }
+      const clean = hideNames(text), head = clean.slice(0, clean.search(/<game\s/));
+      let ok = 0;
+      for (let i = 0; i < games.length; i += 40) ok += await sendHands(head + games.slice(i, i + 40).join("\n"));
+      saved += ok;
+      if (!ok) bad.push(f.name);
+    }
+    await loadPlay();
+    if (SCH.playErr) throw new Error(SCH.playErr);
+    SCH.fileMsg = (saved ? `Прочитано раздач: ${num(saved, 0)}, из них новых: ${num(playCount() - was, 0)}. ` : "")
+      + (bad.length ? `Не нашёл твоих раздач в кэше: ${bad.map(esc).join(", ")}.` : "");
+  } catch (e) { SCH.fileMsg = "Не получилось: " + esc(e.message) + ". Попробуй ещё раз, повторы не задвоятся."; }
+  SCH.sending = false; renderSchool();
+}
+function fileHTML() {
+  return `<h3>Раздачи из RedStar</h3><label class="next file${SCH.sending ? " faded" : ""}">📥 Загрузить файл раздач<input id="gFile" type="file" multiple${SCH.sending ? " disabled" : ""}></label>
+    <p class="hint">${SCH.fileMsg || "Выгрузи раздачи в RedStar в файл XML и выбери его здесь. Можно несколько сразу. Делай это после игры."}</p>`;
+}
+function pcHTML() {
   const p = SCH.play;
-  if (p && p.linked && !SCH.code) return `<p class="hint">🟢 Компьютер подключён${p.seen ? ", последняя связь " + new Date(p.seen).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : ""}. Раздачи приходят сами через несколько минут после закрытия рума.</p>
+  if (pcLinked()) return `<p class="hint">🟢 Компьютер подключён${p.seen ? ", последняя связь " + new Date(p.seen).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : ""}. Раздачи приходят сами через несколько минут после закрытия рума.</p>
     <button class="reset" data-do="pcOff">${SCH.del === "pc" ? "Точно отключить?" : "Отключить компьютер"}</button>`;
-  return `<h3>Подключить компьютер</h3>` + (SCH.code ? `<ol class="steps"><li>На компьютере нажми <b>Win + R</b>, напиши <b>powershell</b> и нажми Enter.</li>
+  return `<details class="pc"${SCH.code ? " open" : ""}><summary>Играю с компьютера: подключить его</summary>` + (SCH.code ? `<ol class="steps"><li>На компьютере нажми <b>Win + R</b>, напиши <b>powershell</b> и нажми Enter.</li>
       <li>Вставь строку и нажми Enter:<code class="copy">${PC_CMD}</code><button class="replay" data-do="copyCmd">Скопировать строку</button></li>
       <li>Введи код: <b class="code">${SCH.code.slice(0, 4)}-${SCH.code.slice(4)}</b>. Он действует 15 минут.</li></ol>
       <button class="next" data-do="pcCheck">Готово, проверить</button>`
     : `<p class="hint">Один раз, 2 минуты. Потом RedStar сохраняет раздачи на компьютере, а небольшая программа отправляет их сюда, когда рум закрыт. Ничего записывать и выгружать не нужно.</p>
-      <button class="next" data-do="pcCode">Получить код</button>`);
+      <button class="next" data-do="pcCode">Получить код</button>`) + "</details>";
 }
 function logHTML() {
   const p = SCH.play;
   if (!p) return bankHTML() + `<p class="hint">${SCH.playErr || "Загружаю…"}</p>`;
   const six = p.sum.filter((x) => x.six), hands = six.reduce((s, x) => s + x.h, 0), r = six.reduce((s, x) => s + x.r, 0), hu = p.sum.filter((x) => !x.six).reduce((s, x) => s + x.h, 0);
-  let html = p.linked && !SCH.code ? "" : linkHTML();
-  html += bankHTML();
+  let html = (pcLinked() ? "" : fileHTML()) + bankHTML();
   if (hands) {
     const k = hands / 100, rate = r / k, err = 1.96 * SD100 / Math.sqrt(k), lo = rate - err, hi = rate + err;
     html += `<h3>6-max</h3><table><tr><td>Рук</td><td>${num(hands, 0)}</td></tr><tr><td>Результат</td><td>${signed(r)}</td></tr>
@@ -456,7 +508,7 @@ function logHTML() {
   }
   if (p.days.length) html += `<h3>По дням</h3>${p.days.slice(0, 14).map((g) => `<div class="game"><span>${g.d.split("-").reverse().join(".")}</span><span>${num(g.h, 0)} рук</span>${signed(g.r)}</div>`).join("")}`;
   if (hu) html += `<p class="hint">Раздачи один на один (${num(hu, 0)}) учтены только в деньгах и по дням.</p>`;
-  return html + (p.linked && !SCH.code ? linkHTML() : "");
+  return html + pcHTML();
 }
 
 function renderSchool() {
@@ -489,6 +541,7 @@ async function initSchool() {
   $("#schoolTabs").onclick = (e) => { const b = e.target.closest("button"); if (b) schoolTab(b.dataset.tab); };
   $("#schoolBody").onchange = (e) => {
     if (e.target.id === "schSpot") SCH.spot = e.target.value;
+    else if (e.target.id === "gFile") return loadFiles([...e.target.files]);
     else if (e.target.id === "schKind") SCH.kind[SCH.tab] = e.target.value;
     else return;
     SCH.q = null; renderSchool();
@@ -512,8 +565,8 @@ async function initSchool() {
     else if (act === "edit") { SCH.edit = !SCH.edit; SCH.q = null; if (!(SCH.spot in SIX)) SCH.spot = "UTG"; }
     else if (act === "unedit") { delete SCH.d.over[SCH.spot]; saveSchool(); }
     else if (act === "copyCmd") { navigator.clipboard.writeText(PC_CMD).then(() => toast("Скопировано"), () => toast("Не вышло: выдели строку и скопируй")); return; }
-    else if (act === "pcCheck") { loadPlay().then(() => toast(SCH.playErr || (SCH.play.linked ? "Компьютер подключён" : "Пока не вижу компьютер. Введи код в окне PowerShell"))); return; }
-    else if (act === "pcCode") { serverCall("pcCode").then((r) => { SCH.code = r.code; renderSchool(); }, (e) => toast(e.message)); return; }
+    else if (act === "pcCheck") { loadPlay().then(() => toast(SCH.playErr || (pcLinked() ? "Компьютер подключён" : "Пока не вижу компьютер. Введи код в окне PowerShell"))); return; }
+    else if (act === "pcCode") { serverCall("pcOff").then(() => serverCall("pcCode")).then((r) => { SCH.code = r.code; delete SCH.d.fileKey; saveSchool(); renderSchool(); }, (e) => toast(e.message)); return; }
     else if (act === "pcOff") {
       if (SCH.del !== "pc") SCH.del = "pc";
       else { SCH.del = null; serverCall("pcOff").then(loadPlay, (e) => toast(e.message)); return; }
