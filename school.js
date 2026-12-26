@@ -331,10 +331,12 @@ const scoreHTML = (type) => { const s = acc(type); return s.n ? `<span class="${
 function drillHTML() {
   if (!SCH.q) SCH.q = SCH.tab === "six" ? qPre() : SCH.tab === "ord" ? qOrder() : SCH.tab === "ppl" ? qPeople() : qMath();
   const q = SCH.q;
-  return `<div class="spot-title">${q.review ? "🔁 Повторение ошибки · " : ""}${q.title}</div>${q.html}<div class="sch-q">${q.text}</div>
+  // название уже видно в списке сверху, если выбран один спот
+  const named = SCH.tab === "six" && SCH.spot === q.id && !q.review;
+  return `${named ? "" : `<div class="spot-title">${q.review ? "🔁 Повторение ошибки · " : ""}${q.title}</div>`}${q.html}<div class="sch-q">${q.text}</div>
     <div class="actions sch-acts${q.long ? " long" : q.opts.length === 4 ? " four" : ""}">${q.opts.map(([k, l, c]) => `<button class="act${q.got ? (k === q.ans ? " right" : k === q.got ? " wrong" : " faded") : ""}" data-ans="${k}" style="--c:${c}" ${q.got ? "disabled" : ""}>${l}</button>`).join("")}</div>
-    ${q.got ? `<div class="panel"><div class="verdict ${q.ok ? "ok" : "bad"}">${q.ok ? "✅ Верно" : "❌ Ошибка"}${q.free ? " · чарт был открыт, в счёт не идёт" : ""}</div><div class="sch-why">${q.why}</div>
-      <button class="next" data-do="next">Дальше →</button></div>` : ""}
+    ${q.got ? `<div class="panel"><div class="verdict ${q.ok ? "ok" : "bad"}">${q.ok ? "✅ Верно" : "❌ Ошибка"}${q.free ? " · чарт был открыт, в счёт не идёт" : ""}</div><div class="sch-why">${q.why}</div></div>
+      <button class="next sch-next" data-do="next">Дальше →</button>` : ""}
     <div class="sch-score">Последние ответы: ${scoreHTML(q.type)} · усвоено при 18 из 20</div>`;
 }
 const selHTML = (id, opts, val) => `<select id="${id}">${opts.map(([v, t]) => `<option value="${v}"${v === val ? " selected" : ""}>${t}</option>`).join("")}</select>`;
@@ -342,8 +344,7 @@ const selHTML = (id, opts, val) => `<select id="${id}">${opts.map(([v, t]) => `<
 function sixHTML() {
   const id = SCH.edit ? SCH.spot : SCH.q ? SCH.q.id : null;
   const opts = [["OPENS", "Все открытия"], ["ALL", "Все ситуации"], ...Object.entries(SIX).map(([k, s]) => [k, s.title])].filter((o) => !SCH.edit || o[0] in SIX);
-  const head = `<div class="row">${selHTML("schSpot", opts, SCH.spot)}</div>
-    <div class="row sch-tools"><button class="toggle${SCH.chart ? " on" : ""}" data-do="chart">📋 Чарт</button><button class="toggle${SCH.edit ? " on" : ""}" data-do="edit">✏️ Свой чарт</button></div>`;
+  const head = `<div class="row sch-tools">${selHTML("schSpot", opts, SCH.spot)}<button class="toggle${SCH.chart ? " on" : ""}" data-do="chart">📋 Чарт</button><button class="toggle${SCH.edit ? " on" : ""}" data-do="edit" aria-label="Свой чарт" title="Свой чарт">✏️</button></div>`;
   if (SCH.edit) return head + `<div class="panel"><div class="box-title">${SIX[id].title}: нажимай на руку, чтобы сменить действие. Правки сохраняются сразу.</div>${chartHTML(id)}
     ${SCH.d.over[id] ? '<button class="reset" data-do="unedit">Вернуть исходный чарт</button>' : ""}</div>`;
   const body = drillHTML(), q = SCH.q;
@@ -512,6 +513,8 @@ function logHTML() {
 }
 
 function renderSchool() {
+  // в упражнениях место дорого: назад ведёт стрелка Telegram, свой заголовок прячем
+  $("#schoolScreen").classList.toggle("drill", !!(tg && tg.initData) && !["today", "log"].includes(SCH.tab));
   document.querySelectorAll("#schoolTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === SCH.tab));
   const kinds = SCH.tab === "ord" ? ORDER_KINDS : SCH.tab === "ppl" ? PEOPLE_KINDS : MATH_KINDS;
   $("#schoolBody").innerHTML = SCH.tab === "today" ? todayHTML() : SCH.tab === "six" ? sixHTML() : SCH.tab === "log" ? logHTML()

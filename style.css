@@ -299,15 +299,16 @@ button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10
 .school-btn { width: 100%; padding: 11px; border-radius: 10px; background: #123828; border: 1px solid #c9a43a; color: #c9a43a; font-weight: 700; font-size: 14px; }
 .sch-tabs { margin-bottom: 12px; }
 .sch-tabs button { font-size: 13px; }
-.sch-tools { margin: 8px 0; }
-.sch-tools .toggle { flex: 1; }
+.sch-tools { margin: 0 0 8px; }
+.sch-tools select { flex: 1; min-width: 0; }
+.sch-tools .toggle { flex: none; }
 .sch-q { text-align: center; font-size: 16px; font-weight: 600; line-height: 1.35; margin: 12px 0; }
 .sch-acts { flex-wrap: wrap; }
 .sch-acts .act { min-width: 72px; }
 .sch-why { font-size: 14px; line-height: 1.5; }
 .sch-score { text-align: center; font-size: 12px; color: #9fc2ae; margin-bottom: 10px; }
 .sch-cards { justify-content: center; margin-top: 10px; }
-.t6 { position: relative; height: 230px; margin: 4px 0; }
+.t6 { position: relative; height: 190px; margin: 4px 0; }
 .t6-felt { position: absolute; inset: 24px 34px; border-radius: 100px; background: #1d6b40; border: 6px solid #5a3a1f; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #d9f0e0; }
 .t6-seat { position: absolute; transform: translate(-50%, -50%); min-width: 76px; padding: 6px 8px; border-radius: 12px; background: #1b1b1b; border: 2px solid #5f8a72; text-align: center; white-space: nowrap; }
 .t6-seat b { display: block; font-size: 13px; }
@@ -352,3 +353,12 @@ button.train.big { width: 100%; padding: 11px; font-size: 14px; margin: 6px 0 10
 .file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .pc { margin-top: 18px; font-size: 14px; color: #9fc2ae; }
 .pc summary { cursor: pointer; padding: 8px 0; }
+.drill .stats-head { display: none; }
+#schoolScreen.drill { padding-bottom: 6px; }
+.drill .panel { padding: 8px 10px; }
+.drill .verdict { margin-bottom: 6px; padding: 5px 10px; }
+.drill .sch-tabs { margin-bottom: 8px; }
+.drill .sch-tabs button { padding: 6px 0; }
+.drill .sch-q { margin: 9px 0; }
+.drill .sch-acts { margin: 9px 0; }
+.sch-next { position: sticky; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 2; margin: 0 0 10px; box-shadow: 0 0 0 6px #0d2b1f, 0 -8px 16px 6px #0d2b1f; }
