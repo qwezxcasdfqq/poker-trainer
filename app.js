@@ -969,8 +969,23 @@ function confirmReset() {
   return false;
 }
 
+// ---------- Обновление ----------
+// Telegram до 10 минут держит старую страницу. При запуске спрашиваем сайт о свежей версии (её ставит publish.sh) и, если она новее, перезагружаемся.
+const pageVersion = (html) => (html.match(/app\.js\?v=(\d+)/) || [])[1];
+async function freshVersion() {
+  const mine = pageVersion(document.documentElement.outerHTML);
+  if (!mine) return null; // запущено не с опубликованного сайта
+  try {
+    const r = await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store", signal: AbortSignal.timeout(2500) });
+    const v = r.ok && pageVersion(await r.text());
+    return v && +v > +mine && !location.search.includes("v=" + v) ? v : null; // вторая проверка — чтобы не перезагружаться по кругу
+  } catch { return null; }
+}
+
 // ---------- Старт ----------
 (async function init() {
+  const v = await freshVersion();
+  if (v) return location.replace(location.pathname + "?v=" + v + location.hash); // в hash лежит подпись Telegram
   if (tg) {
     tg.ready(); tg.expand();
     try { tg.setHeaderColor("#0d2b1f"); tg.setBackgroundColor("#0d2b1f"); } catch {}
